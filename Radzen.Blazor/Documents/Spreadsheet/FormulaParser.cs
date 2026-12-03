@@ -16,6 +16,8 @@ internal interface IFormulaSyntaxNodeVisitor
     void VisitFunction(FunctionSyntaxNode functionSyntaxNode);
     void VisitRange(RangeSyntaxNode rangeSyntaxNode);
     void VisitName(NameSyntaxNode nameSyntaxNode);
+    void VisitEmptyArgument(EmptyArgumentSyntaxNode emptyArgumentSyntaxNode);
+    void VisitStructuredReference(StructuredReferenceSyntaxNode structuredReferenceSyntaxNode);
 }
 
 internal class FormulaSyntaxTree(FormulaSyntaxNode root, List<string> errors)
@@ -112,9 +114,19 @@ abstract class FormulaSyntaxNodeVisitorBase : IFormulaSyntaxNodeVisitor
         Visit(rangeSyntaxNode);
     }
 
+    public virtual void VisitStructuredReference(StructuredReferenceSyntaxNode structuredReferenceSyntaxNode)
+    {
+        Visit(structuredReferenceSyntaxNode);
+    }
+
     public virtual void VisitName(NameSyntaxNode nameSyntaxNode)
     {
         Visit(nameSyntaxNode);
+    }
+
+    public virtual void VisitEmptyArgument(EmptyArgumentSyntaxNode emptyArgumentSyntaxNode)
+    {
+        Visit(emptyArgumentSyntaxNode);
     }
 
     protected virtual void Visit(FormulaSyntaxNode node)
@@ -235,6 +247,14 @@ internal class ErrorLiteralSyntaxNode(FormulaToken token) : FormulaSyntaxNode(to
     }
 }
 
+internal class EmptyArgumentSyntaxNode(FormulaToken token) : FormulaSyntaxNode(token)
+{
+    public override void Accept(IFormulaSyntaxNodeVisitor visitor)
+    {
+        visitor.VisitEmptyArgument(this);
+    }
+}
+
 internal class FunctionSyntaxNode(FormulaToken token, FormulaToken openParenToken, FormulaToken closeParenToken, List<FormulaSyntaxNode> arguments) : FormulaSyntaxNode(token)
 {
     public string Name { get; } = token.Value;
@@ -296,6 +316,16 @@ internal class NameSyntaxNode(FormulaToken token) : FormulaSyntaxNode(token)
     public override void Accept(IFormulaSyntaxNodeVisitor visitor)
     {
         visitor.VisitName(this);
+    }
+}
+
+internal class StructuredReferenceSyntaxNode(FormulaToken token) : FormulaSyntaxNode(token)
+{
+    public StructuredReference Reference { get; } = token.StructuredReference!;
+
+    public override void Accept(IFormulaSyntaxNodeVisitor visitor)
+    {
+        visitor.VisitStructuredReference(this);
     }
 }
 
@@ -505,6 +535,12 @@ internal class FormulaParser
             return ParseFunctionCallOrName();
         }
 
+        if (token.Type == FormulaTokenType.StructuredReference)
+        {
+            Advance(1);
+            return new StructuredReferenceSyntaxNode(token);
+        }
+
         if (token.Type == FormulaTokenType.BooleanLiteral)
         {
             Advance(1);
@@ -637,18 +673,30 @@ internal class FormulaParser
 
         if (Peek().Type != FormulaTokenType.CloseParen)
         {
-            arguments.Add(ParseExpression());
+            arguments.Add(ParseArgument());
 
             while (Peek().Type == FormulaTokenType.Comma)
             {
                 Advance(1);
-                arguments.Add(ParseExpression());
+                arguments.Add(ParseArgument());
             }
         }
 
         var closeParenToken = Expect(FormulaTokenType.CloseParen);
 
         return new FunctionSyntaxNode(token, openParenToken, closeParenToken, arguments);
+    }
+
+    private FormulaSyntaxNode ParseArgument()
+    {
+        var next = Peek();
+
+        if (next.Type is FormulaTokenType.Comma or FormulaTokenType.CloseParen)
+        {
+            return new EmptyArgumentSyntaxNode(new FormulaToken(FormulaTokenType.None, string.Empty) { Start = next.Start, End = next.Start });
+        }
+
+        return ParseExpression();
     }
 
     private FormulaSyntaxNode ParseNumberLiteral()

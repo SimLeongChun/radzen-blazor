@@ -323,24 +323,43 @@ namespace Radzen
         [UnconditionalSuppressMessage(TrimMessages.Trimming, TrimMessages.IL2080, Justification = TrimMessages.CollectionTypePreserved)]
         protected virtual async System.Threading.Tasks.Task SelectAll()
         {
-            if (Disabled || View == null)
+            var items = LoadData.HasDelegate ? Data : View;
+
+            if (Disabled || items == null)
             {
                 return;
             }
 
-            var enabledItems = View.Cast<object>()
+            var enabledItems = items.Cast<object>()
                 .Where(i => disabledPropertyGetter == null || disabledPropertyGetter(i) as bool? != true)
                 .ToList();
 
-            if (selectedItems.Count != enabledItems.Count)
+            if (enabledItems.Count == 0)
             {
-                selectedItems.Clear();
-                selectedItems = enabledItems.ToHashSet(ItemComparer);
+                return;
             }
-            else
+
+            var comparer = GetItemValueComparer();
+            var selectedValues = GetSelectedItemValues();
+            var enabledValues = enabledItems.Select(GetItemValue).ToHashSet(comparer);
+            var selectAll = enabledValues.Any(v => !selectedValues.Contains(v));
+
+            var newSelectedItems = new HashSet<object>(selectedItems.Where(i => !enabledValues.Contains(GetItemValue(i))), ItemComparer);
+
+            if (selectAll)
             {
-                selectedItems.Clear();
+                var addedValues = new HashSet<object?>(comparer);
+
+                foreach (var item in enabledItems)
+                {
+                    if (addedValues.Add(GetItemValue(item)))
+                    {
+                        newSelectedItems.Add(item);
+                    }
+                }
             }
+
+            selectedItems = newSelectedItems;
 
             if (!string.IsNullOrEmpty(ValueProperty) && Data != null)
             {
@@ -375,20 +394,34 @@ namespace Radzen
 
         internal bool IsAllSelected()
         {
-            List<object> notDisabledItemsInList = View != null ? View.Cast<object>()
+            var items = LoadData.HasDelegate ? Data : View;
+
+            List<object> notDisabledItemsInList = items != null ? items.Cast<object>()
                 .Where(i => disabledPropertyGetter == null || disabledPropertyGetter(i) as bool? != true)
                 .ToList() : new List<object>();
 
-            if (LoadData.HasDelegate && !string.IsNullOrEmpty(ValueProperty))
+            if (notDisabledItemsInList.Count == 0)
             {
-                return View != null && notDisabledItemsInList.Count > 0 && notDisabledItemsInList
-                    .All(i => { 
-                        var value = GetItemOrValueFromProperty(i, ValueProperty);
-                        return value != null ? IsItemSelectedByValue(value) : false;
-                    });
+                return false;
             }
 
-            return View != null && notDisabledItemsInList.Count > 0 && selectedItems.Count == notDisabledItemsInList.Count;
+            var selectedValues = GetSelectedItemValues();
+            return notDisabledItemsInList.All(i => selectedValues.Contains(GetItemValue(i)));
+        }
+
+        object? GetItemValue(object? item)
+        {
+            return string.IsNullOrEmpty(ValueProperty) ? item : GetItemOrValueFromProperty(item, ValueProperty);
+        }
+
+        IEqualityComparer<object?>? GetItemValueComparer()
+        {
+            return string.IsNullOrEmpty(ValueProperty) ? (IEqualityComparer<object?>?)ItemComparer : null;
+        }
+
+        HashSet<object?> GetSelectedItemValues()
+        {
+            return selectedItems.Select(GetItemValue).ToHashSet(GetItemValueComparer());
         }
 
         /// <summary>
@@ -1313,7 +1346,18 @@ namespace Radzen
             {
                 if (!valueAsEnumerable.Cast<object>().SequenceEqual(selectedItems.Select(i => string.IsNullOrEmpty(ValueProperty) ? i : GetItemOrValueFromProperty(i, ValueProperty))))
                 {
-                    selectedItems.Clear();
+                    if (LoadData.HasDelegate)
+                    {
+                        var itemValueType = string.IsNullOrEmpty(ValueProperty) ? null : selectedItems.Select(GetItemValue).FirstOrDefault(v => v != null)?.GetType();
+                        var values = valueAsEnumerable.Cast<object?>()
+                            .Select(v => v != null ? CoerceValue(v, itemValueType) ?? v : null)
+                            .ToHashSet(GetItemValueComparer());
+                        selectedItems.ExceptWith(selectedItems.Where(i => !values.Contains(GetItemValue(i))).ToList());
+                    }
+                    else
+                    {
+                        selectedItems.Clear();
+                    }
                 }
             }
             else if (internalValue == null && Multiple && selectedItems.Count > 0)

@@ -90,6 +90,11 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
         value = CellData.FromError(errorLiteralSyntaxNode.Token.ErrorValue);
     }
 
+    public void VisitEmptyArgument(EmptyArgumentSyntaxNode emptyArgumentSyntaxNode)
+    {
+        value = CellData.Empty;
+    }
+
     public void VisitBinaryExpression(BinaryExpressionSyntaxNode binaryExpressionSyntaxNode)
     {
         binaryExpressionSyntaxNode.Left.Accept(this);
@@ -497,6 +502,12 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
     {
         var tree = sheet.Workbook.ResolveDefinedName(nameSyntaxNode.Name, sheet);
 
+        if (tree is null && sheet.Workbook.FindTable(nameSyntaxNode.Name, sheet) is not null)
+        {
+            StructuredReference.ForTable(nameSyntaxNode.Name).Resolve(formulaCell).Accept(this);
+            return;
+        }
+
         if (tree is null || tree.Errors.Count > 0)
         {
             value = CellData.FromError(CellError.Name);
@@ -511,6 +522,11 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
 
         tree.Root.Accept(this);
         nameStack.Remove(nameSyntaxNode.Name);
+    }
+
+    public void VisitStructuredReference(StructuredReferenceSyntaxNode structuredReferenceSyntaxNode)
+    {
+        structuredReferenceSyntaxNode.Reference.Resolve(formulaCell).Accept(this);
     }
 
     public CellData Evaluate(FormulaSyntaxNode node)
@@ -540,7 +556,7 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
 
         if (arrayArguments is null)
         {
-            value = function.Evaluate(functionArguments);
+            value = Invoke(function, functionArguments);
             return;
         }
 
@@ -583,7 +599,19 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
             functionArguments.Set(arrayArguments[i].Name, elements[i]);
         }
 
-        return function.Evaluate(functionArguments);
+        return Invoke(function, functionArguments);
+    }
+
+    private static CellData Invoke(FormulaFunction function, FunctionArguments arguments)
+    {
+        try
+        {
+            return function.Evaluate(arguments);
+        }
+        catch (Exception)
+        {
+            return CellData.FromError(CellError.Value);
+        }
     }
 
     private FunctionArguments? ProcessArguments(FormulaFunction function, List<FormulaSyntaxNode> argumentNodes, out List<(string Name, RangeList Values)>? arrayArguments)
@@ -692,6 +720,12 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
                 {
                     var argumentNode = argumentNodes[argumentIndex];
 
+                    if (argumentNode is EmptyArgumentSyntaxNode && paramDef.EmptyArgument == EmptyArgument.Omitted)
+                    {
+                        argumentIndex++;
+                        continue;
+                    }
+
                     if (paramDef.IsLazy && lazy)
                     {
                         functionArguments.Set(paramDef.Name, new LazyArgument(() => EvaluateLazyArgument(argumentNode, function, paramDef)));
@@ -724,9 +758,11 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
                     
                     if (paramDef.Type == ParameterType.Collection)
                     {
-                        if (argumentNodes[argumentIndex] is CellSyntaxNode cellNode)
+                        if (AsCellNode(argumentNodes[argumentIndex]) is { } cellNode)
                         {
-                            argument = new RangeList(1, 1, cellNode.Token.Address.Row, cellNode.Token.Address.Column, sheet) { argument[0] };
+                            var address = cellNode.Token.Address;
+                            var cellSheet = address.Worksheet is { } sheetName && sheet.Workbook.GetSheet(sheetName) is { } target ? target : sheet;
+                            argument = new RangeList(1, 1, address.Row, address.Column, cellSheet) { argument[0] };
                         }
                         functionArguments.Set(paramDef.Name, argument);
                     }
@@ -759,6 +795,13 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
         return functionArguments;
     }
 
+    private CellSyntaxNode? AsCellNode(FormulaSyntaxNode node) => node switch
+    {
+        CellSyntaxNode cell => cell,
+        StructuredReferenceSyntaxNode reference => reference.Reference.Resolve(formulaCell) as CellSyntaxNode,
+        _ => null
+    };
+
     private RangeReference? EvaluateReference(FormulaSyntaxNode argumentNode)
     {
         var outerArrayContext = arrayContext;
@@ -776,6 +819,19 @@ class FormulaEvaluator(Worksheet sheet, Cell currentCell, Recalculation? recalcu
 
     private List<CellData>? ProcessArgument(FormulaSyntaxNode argumentNode, FormulaFunction function, FunctionParameter parameter)
     {
+        if (argumentNode is EmptyArgumentSyntaxNode)
+        {
+            switch (parameter.EmptyArgument)
+            {
+                case EmptyArgument.Zero:
+                    return [CellData.FromNumber(0d)];
+                case EmptyArgument.False:
+                    return [CellData.FromBoolean(false)];
+                case EmptyArgument.NotAvailable:
+                    return [CellData.FromError(CellError.NA)];
+            }
+        }
+
         var outerArrayContext = arrayContext;
         arrayContext = outerArrayContext || parameter.Type != ParameterType.Single;
         argumentNode.Accept(this);
