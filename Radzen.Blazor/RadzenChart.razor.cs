@@ -2923,19 +2923,33 @@ namespace Radzen.Blazor
             var fitsRight = anchorX + gap + estTooltipWidth <= MarginLeft + plotWidth;
             var fitsLeft = anchorX - gap - estTooltipWidth >= MarginLeft;
             var rightSide = IsRTL ? !fitsLeft : fitsRight;
-            var top = Math.Max(MarginTop, Math.Min(MarginTop + plotHeight - estTooltipHeight, anchorY - estTooltipHeight / 2));
+
+            var plotLeft = MarginLeft;
+            var plotRight = MarginLeft + plotWidth;
+            var plotBottom = MarginTop + plotHeight;
+            var flipDistance = $"100% + {(2 * gap).ToInvariantString()}px";
 
             string positionStyle;
+            string translateX;
             if (rightSide)
             {
-                positionStyle = $"left: {(anchorX + gap).ToInvariantString()}px;";
+                var left = anchorX + gap;
+                positionStyle = $"left: {left.ToInvariantString()}px;";
+                translateX = $"max({(plotLeft - left).ToInvariantString()}px, " +
+                    $"-1 * clamp(0px, ({(left - plotRight).ToInvariantString()}px + 100%) * 9999, {flipDistance}))";
             }
             else
             {
-                positionStyle = $"right: {(Width!.Value - (anchorX - gap)).ToInvariantString()}px;";
+                var right = anchorX - gap;
+                positionStyle = $"right: {(Width!.Value - right).ToInvariantString()}px;";
+                translateX = $"min({(plotRight - right).ToInvariantString()}px, " +
+                    $"clamp(0px, ({(plotLeft - right).ToInvariantString()}px + 100%) * 9999, {flipDistance}))";
             }
 
-            var borderSide = rightSide ? "border-left" : "border-right";
+            var translate = $"translate: {translateX} clamp({MarginTop.ToInvariantString()}px, " +
+                $"calc({anchorY.ToInvariantString()}px - max(50%, {(estTooltipHeight / 2).ToInvariantString()}px)), " +
+                $"calc({plotBottom.ToInvariantString()}px - max(100%, {estTooltipHeight.ToInvariantString()}px)));";
+
             var entering = !(TooltipOverlay?.BoxWasVisible ?? false);
 
             builder.OpenElement(0, "div");
@@ -2945,8 +2959,7 @@ namespace Radzen.Blazor
             builder.OpenElement(3, "div");
             builder.AddAttribute(4, "class", $"rz-chart-category-tooltip{(rightSide ? "" : " rz-chart-tooltip-left")}{(entering ? " rz-chart-tooltip-appear" : "")}");
             builder.AddAttribute(5, "style",
-                $"position: absolute; top: {top.ToInvariantString()}px; {positionStyle} " +
-                $"{borderSide}: 3px solid {series.Color}; pointer-events: none;");
+                $"position: absolute; top: 0; {translate} {positionStyle} pointer-events: none;");
 
             builder.AddContent(6, series.RenderTooltip(data));
 

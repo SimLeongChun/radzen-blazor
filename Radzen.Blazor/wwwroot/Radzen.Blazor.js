@@ -69,6 +69,37 @@ window.Radzen = {
         const style = getComputedStyle(element);
         return names.map(name => style.getPropertyValue(name).trim() || null);
     },
+    backdropColor: function (element) {
+        if (!(element instanceof Element)) {
+            return null;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d');
+        if (!context) {
+            return null;
+        }
+
+        const colors = [];
+        for (let node = element; node instanceof Element; node = node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)) {
+            colors.unshift(getComputedStyle(node).backgroundColor);
+        }
+
+        // Paint the backgrounds of the element and its ancestors over white, outermost first,
+        // and let the browser composite them into the opaque color that is visible on the page.
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, 1, 1);
+        colors.forEach(color => {
+            // An unsupported color would otherwise leave the previous fill in place.
+            context.fillStyle = 'transparent';
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+        });
+
+        const data = context.getImageData(0, 0, 1, 1).data;
+        return `rgb(${data[0]}, ${data[1]}, ${data[2]})`;
+    },
     mask: function (id, mask, pattern, characterPattern) {
       var el = document.getElementById(id);
       if (el) {
@@ -8921,11 +8952,79 @@ Radzen.registerProfileMenuClickAway = function (el, ref) {
     try { suppressDisposed(ref.invokeMethodAsync('CloseOnClickAway')); } catch { }
   };
   document.addEventListener('click', el.profileMenuClickAway);
+  el.profileMenuReposition = function () {
+    Radzen.positionProfileMenu(el);
+  };
+  document.addEventListener('scroll', el.profileMenuReposition, true);
+  window.addEventListener('resize', el.profileMenuReposition);
+  Radzen.positionProfileMenu(el);
+};
+Radzen.positionProfileMenu = function (el) {
+  var menu = el.querySelector('.rz-navigation-menu');
+  if (!menu) return;
+  menu.style.position = '';
+  menu.style.inset = '';
+  menu.style.minWidth = '';
+  var rect = menu.getBoundingClientRect();
+  if (!rect.height) return;
+  var viewportWidth = document.documentElement.clientWidth;
+  var viewportHeight = document.documentElement.clientHeight;
+  var anchor = (menu.offsetParent || el).getBoundingClientRect();
+  var clipTop = 0;
+  var clipLeft = 0;
+  var clipRight = viewportWidth;
+  for (var parent = el.parentElement; parent && parent != document.documentElement; parent = parent.parentElement) {
+    var style = getComputedStyle(parent);
+    if (style.overflowX != 'visible' || style.overflowY != 'visible') {
+      var bounds = parent.getBoundingClientRect();
+      clipTop = Math.max(clipTop, bounds.top);
+      clipLeft = Math.max(clipLeft, bounds.left);
+      clipRight = Math.min(clipRight, bounds.right);
+    }
+  }
+  if (rect.bottom > viewportHeight && anchor.top - rect.height >= 0) {
+    if (anchor.top - rect.height >= clipTop) {
+      menu.style.insetBlockStart = 'auto';
+      menu.style.insetBlockEnd = 'calc(100% - 2px)';
+    } else {
+      var top = anchor.top - rect.height + 2;
+      var left = Math.max(0, Math.min(rect.left, viewportWidth - rect.width));
+      menu.style.position = 'fixed';
+      menu.style.inset = top + 'px auto auto ' + left + 'px';
+      menu.style.minWidth = anchor.width + 'px';
+      var placed = menu.getBoundingClientRect();
+      if (Math.abs(placed.top - top) > 1 || Math.abs(placed.left - left) > 1) {
+        menu.style.inset = (2 * top - placed.top) + 'px auto auto ' + (2 * left - placed.left) + 'px';
+        placed = menu.getBoundingClientRect();
+      }
+      var topmost = document.elementFromPoint(placed.left + placed.width / 2, placed.top + 4);
+      if (Math.abs(placed.top - top) > 1 || !topmost || !menu.contains(topmost)) {
+        menu.style.position = '';
+        menu.style.inset = '';
+        menu.style.minWidth = '';
+      }
+      return;
+    }
+  }
+  var overflowsLeft = rect.left < clipLeft && anchor.left + rect.width <= clipRight;
+  var overflowsRight = rect.right > clipRight && anchor.right - rect.width >= clipLeft;
+  if (overflowsLeft || overflowsRight) {
+    var rtl = getComputedStyle(menu).direction == 'rtl';
+    if (overflowsLeft != rtl) {
+      menu.style.insetInlineEnd = 'auto';
+      menu.style.insetInlineStart = '0';
+    }
+  }
 };
 Radzen.unregisterProfileMenuClickAway = function (el) {
   if (el && el.profileMenuClickAway) {
     document.removeEventListener('click', el.profileMenuClickAway);
     delete el.profileMenuClickAway;
+  }
+  if (el && el.profileMenuReposition) {
+    document.removeEventListener('scroll', el.profileMenuReposition, true);
+    window.removeEventListener('resize', el.profileMenuReposition);
+    delete el.profileMenuReposition;
   }
 };
 Radzen.createFileInput = function(el) {
@@ -9795,7 +9894,7 @@ Radzen.scrollElementTo = (scrollable, left, top) => {
 };
 Radzen.linkLabel = function (el, name) {
   if (!el || !name || typeof el.setAttribute !== 'function') return;
-  var escaped = window.CSS && CSS.escape ? CSS.escape(name) : name.replace(/"/g, '\\"');
+  var escaped = window.CSS && CSS.escape ? CSS.escape(name) : name.replace(/["\\]/g, '\\$&');
   var label = document.querySelector('label[for="' + escaped + '"]');
   if (!label || el.contains(label)) return;
   if (!label.id) {
@@ -10655,7 +10754,7 @@ Radzen.createMarkdownEditor = function (editable, textarea, instance, shortcuts)
         return text ? ticks + (text.startsWith('`') || text.endsWith('`') ? ' ' + text + ' ' : text) + ticks : '';
       }
       case 'IMG':
-        return '![' + (node.getAttribute('alt') || '').replace(/[\[\]]/g, '\\$&') + '](' + (node.getAttribute('src') || '') + ')';
+        return '![' + (node.getAttribute('alt') || '').replace(/[\\\[\]]/g, '\\$&') + '](' + (node.getAttribute('src') || '') + ')';
     }
     let text = markdownInlines(node.childNodes);
     if (node.tagName === 'A' && node.getAttribute('href')) {
