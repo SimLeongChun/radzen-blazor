@@ -311,9 +311,8 @@ namespace Radzen.Blazor
             await Change.InvokeAsync(Color);
         }
 
-        async Task ChangeRGB(object value)
+        async Task ChangeRGB(string? colorString)
         {
-            var colorString = value as string;
             if (string.IsNullOrEmpty(colorString))
             {
                 return;
@@ -381,12 +380,13 @@ namespace Radzen.Blazor
             }
         }
 
-        async Task ChangeAlpha(object alpha)
+        async Task ChangeAlpha(double? alpha)
         {
-            var alphaString = alpha as string;
-            if (alphaString != null && Double.TryParse(alphaString, out var value))
+            emptyAlpha = !alpha.HasValue;
+
+            if (alpha.HasValue)
             {
-                await ChangeAlpha(value);
+                await ChangeAlpha(alpha.Value);
             }
         }
 
@@ -406,12 +406,33 @@ namespace Radzen.Blazor
             }
         }
 
-        async Task ChangeColor(object color, Action<RGB, double> update)
+        async Task ChangeColor(double? color, Action<RGB, double> update)
         {
-            var colorString = color as string;
-            if (colorString != null && Double.TryParse(colorString, out var value))
+            emptyChannel = color.HasValue ? null : update;
+
+            if (color.HasValue)
             {
-                await ChangeColor(value, update);
+                await ChangeColor(color.Value, update);
+            }
+        }
+
+        Action<RGB, double>? emptyChannel;
+        bool emptyAlpha;
+
+        async Task OnChannelFocusOut()
+        {
+            var update = emptyChannel;
+            emptyChannel = null;
+
+            if (update != null)
+            {
+                await ChangeColor(0, update);
+            }
+
+            if (emptyAlpha)
+            {
+                emptyAlpha = false;
+                await ChangeAlpha(0d);
             }
         }
 
