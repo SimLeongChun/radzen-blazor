@@ -16,7 +16,7 @@ namespace RadzenBlazorDemos
         {
             Name = "Overview",
             Path = "/",
-            Description = "155+ free, open-source Blazor UI components for data-rich web apps. DataGrid, Scheduler, Charts, Forms, and more. MIT licensed.",
+            Description = "160+ free, open-source Blazor UI components for data-rich web apps. DataGrid, Scheduler, Charts, Forms, and more. MIT licensed.",
             Icon = "\ue88a"
         },
         new Example
@@ -2542,6 +2542,23 @@ namespace RadzenBlazorDemos
                 },
                 new Example
                 {
+                    New = true,
+                    Toc = [ new () { Text = "ButtonGroup", Anchor = "#button-group" }, new () { Text = "Toggle buttons, split buttons and individual styles", Anchor = "#mixed" }, new () { Text = "ButtonGroup or SelectBar", Anchor = "#selectbar" } ],
+                    Name = "ButtonGroup",
+                    Title = "Blazor ButtonGroup Component | Free Radzen Blazor",
+                    Description = "The Blazor ButtonGroup joins buttons, toggle buttons and split buttons into a single control with a common style, variant and size.",
+                    Path = "button-group",
+                    Icon = "\ue8f3",
+                    Tags = new [] { "button", "group", "buttongroup", "segmented", "joined", "toggle", "split" },
+                    Related = new [] { "button", "toggle-button", "selectbar", "toolbar" },
+                    Faq = new []
+                    {
+                        new FaqItem { Question = "How do I give all buttons in a Blazor ButtonGroup the same style?", Answer = "Set ButtonStyle, Variant, Shade and Size on RadzenButtonGroup. They apply to every button in the group, and a button that sets one of them itself keeps its own value." },
+                        new FaqItem { Question = "Can I disable a whole ButtonGroup?", Answer = "Yes. Set Disabled on RadzenButtonGroup to disable all buttons in it at once." }
+                    }
+                },
+                new Example
+                {
                     Toc = [ new () { Text = "Get and Set the value of CheckBox", Anchor = "#get-set-value" }, new () { Text = "Get and Set the value of CheckBox using Value and Change event", Anchor = "#value-and-change-event" }, new () { Text = "TriState CheckBox", Anchor = "#tristate-checkbox" }, new () { Text = "Disabled CheckBox", Anchor = "#disabled-checkbox" }, new () { Text = "ReadOnly CheckBox", Anchor = "#readonly-checkbox" }, new () { Text = "Keyboard Navigation", Anchor = "#keyboard-navigation" } ],
                     Name = "CheckBox",
                     Title = "Blazor CheckBox Component | Free Radzen Blazor",
@@ -4121,6 +4138,23 @@ namespace RadzenBlazorDemos
                 },
                 new Example
                 {
+                    New = true,
+                    Toc = [ new () { Text = "Divider", Anchor = "#divider" }, new () { Text = "Text, icon and custom content", Anchor = "#content" }, new () { Text = "Vertical Divider", Anchor = "#vertical" }, new () { Text = "Line type, thickness, color and inset", Anchor = "#appearance" }, new () { Text = "Accessibility", Anchor = "#accessibility" } ],
+                    Name = "Divider",
+                    Title = "Blazor Divider Component | Free Radzen Blazor",
+                    Description = "The Blazor Divider separates content with a horizontal or vertical line that can carry text, an icon or custom content.",
+                    Path = "divider",
+                    Icon = "\uf108",
+                    Tags = new [] { "divider", "separator", "line", "hr", "rule", "vertical", "dashed" },
+                    Related = new [] { "stack", "card", "toolbar" },
+                    Faq = new []
+                    {
+                        new FaqItem { Question = "How do I add text to a Blazor Divider?", Answer = "Set the Text property, optionally with Icon, or place any content inside RadzenDivider. Use Alignment to put it at the start, center or end of the line." },
+                        new FaqItem { Question = "How do I make a vertical divider in Blazor?", Answer = "Set Orientation to Orientation.Vertical. Inside RadzenStack or another flex container the divider takes the height of the row automatically." }
+                    }
+                },
+                new Example
+                {
                     Name = "Row",
                     Title = "Blazor Row - Grid Row Layout | Free Radzen Blazor",
                     Description = "The Blazor Row arranges columns in a responsive 12-column grid row, with gap and alignment control.",
@@ -4418,6 +4452,23 @@ namespace RadzenBlazorDemos
                 },
                 new Example
                 {
+                    New = true,
+                    Toc = [ new () { Text = "Page shortcuts", Anchor = "#shortcut" }, new () { Text = "Shortcuts for a part of the page", Anchor = "#scoped" }, new () { Text = "Key sequences and the list of shortcuts", Anchor = "#sequences" }, new () { Text = "ShortcutLabel", Anchor = "#label" }, new () { Text = "Keys syntax", Anchor = "#keys" } ],
+                    Name = "Shortcut",
+                    Title = "Blazor Keyboard Shortcut Component | Free Radzen Blazor",
+                    Description = "The Blazor Shortcut runs an action on a key combination or key sequence, on the whole page or a part of it, and displays shortcuts as key caps.",
+                    Path = "shortcut",
+                    Icon = "\ue312",
+                    Tags = new [] { "shortcut", "hotkey", "keyboard", "key", "kbd", "accelerator", "sequence", "chord" },
+                    Related = new [] { "toolbar", "button", "dialog" },
+                    Faq = new []
+                    {
+                        new FaqItem { Question = "How do I handle Ctrl+S in Blazor?", Answer = "Add RadzenShortcut with Keys set to Mod+S and handle Action. The browser Save Page dialog is prevented in the browser, without a round trip to the server." },
+                        new FaqItem { Question = "Do Blazor keyboard shortcuts work while typing in an input?", Answer = "Shortcuts with Ctrl, Alt or Meta, Escape and the function keys do. Single keys are ignored while the user types unless AllowInInputs is set to true." }
+                    }
+                },
+                new Example
+                {
                     Toc = [ new () { Text = "Width percentage CSS classes", Anchor = "#width-percentage-css-classes" }, new () { Text = "Width keyword CSS classes", Anchor = "#width-keyword-css-classes" }, new () { Text = "Width viewport CSS classes", Anchor = "#width-viewport-css-classes" }, new () { Text = "Max-width and min-width CSS classes", Anchor = "#border-radius" }, new () { Text = "Height percentage CSS classes", Anchor = "#height-percentage-css-classes" }, new () { Text = "Height viewport CSS classes", Anchor = "#height-viewport-css-classes" }, new () { Text = "Max-height and min-height CSS classes", Anchor = "#border-radius" }, new () { Text = "Responsive sizing", Anchor = "#responsive-spacing" } ],
                     Name = "Sizing",
                     Title = "Blazor Sizing Utilities | Free Radzen Blazor",
@@ -4435,6 +4486,23 @@ namespace RadzenBlazorDemos
                     Path = "skeleton",
                     Icon = "\uf486",
                     Tags = new [] { "skeleton", "load", "loading", "placeholder", "animation", "wave", "pulse", "text", "circular", "rectangular", "rounded" }
+                },
+                new Example
+                {
+                    New = true,
+                    Toc = [ new () { Text = "Highlight text", Anchor = "#highlighter" }, new () { Text = "Multiple terms", Anchor = "#multiple-terms" }, new () { Text = "AutoComplete and DropDown", Anchor = "#autocomplete-dropdown" }, new () { Text = "DataGrid search", Anchor = "#datagrid" }, new () { Text = "Match style and template", Anchor = "#match-template" } ],
+                    Name = "Highlighter",
+                    Title = "Blazor Highlighter Component | Free Radzen Blazor",
+                    Description = "The Blazor Highlighter marks the parts of a text that match a search term, with support for multiple terms, accents and whole words.",
+                    Path = "highlighter",
+                    Icon = "\ue25f",
+                    Tags = new [] { "highlighter", "highlight", "search", "mark", "match", "filter", "text" },
+                    Related = new [] { "autocomplete", "dropdown", "datagrid" },
+                    Faq = new []
+                    {
+                        new FaqItem { Question = "How do I highlight the search text in a Blazor DropDown or AutoComplete?", Answer = "Use RadzenHighlighter in the item Template, set Text to the item text and Highlight to the search text." },
+                        new FaqItem { Question = "Can the Blazor Highlighter ignore accents?", Answer = "Yes. Set IgnoreDiacritics to true and a term such as cafe also matches café." }
+                    }
                 },
                 new Example
                 {
@@ -4467,7 +4535,7 @@ namespace RadzenBlazorDemos
                         new FaqItem { Question = "Are the Blazor templates free?", Answer = "The Issues Dashboard sample is free and open source. The healthcare, real estate and repair workshop website templates are premium and come with a Radzen Blazor subscription." },
                         new FaqItem { Question = "What does a website template include?", Answer = "Each template is a complete multi-page Blazor website. The real estate template, for example, has a home page with top listings, a properties page with filtering, property details, agent pages and an about page." },
                         new FaqItem { Question = "Can I see a template before I buy it?", Answer = "Yes. Every template has a live preview that opens in your browser." },
-                        new FaqItem { Question = "Which components do the templates use?", Answer = "They are built with Radzen Blazor Components, so you can change and extend them with the same 155+ components you use in the rest of your app." }
+                        new FaqItem { Question = "Which components do the templates use?", Answer = "They are built with Radzen Blazor Components, so you can change and extend them with the same 160+ components you use in the rest of your app." }
                     }
                 },
                 new Example
@@ -4907,6 +4975,18 @@ namespace RadzenBlazorDemos
             Children = new[] {
                 new Example
                 {
+                    Toc = [ new () { Text = "Image fallback", Anchor = "#fallback" }, new () { Text = "Sizes", Anchor = "#sizes" }, new () { Text = "Shapes", Anchor = "#shapes" }, new () { Text = "Avatar Style", Anchor = "#avatar-style" }, new () { Text = "Variants and shades", Anchor = "#variants-and-shades" }, new () { Text = "Color from name", Anchor = "#color-from-name" }, new () { Text = "Status", Anchor = "#status" }, new () { Text = "Badge", Anchor = "#badge" }, new () { Text = "Click", Anchor = "#click" }, new () { Text = "Custom content", Anchor = "#custom-content" }, new () { Text = "Avatar Group", Anchor = "#avatar-group" }, new () { Text = "Maximum avatars", Anchor = "#avatar-group-max" }, new () { Text = "Surplus template", Anchor = "#avatar-group-surplus" } ],
+                    Name = "Avatar",
+                    Title = "Blazor Avatar Component | Free Radzen Blazor",
+                    Description = "The Blazor Avatar represents a person or an entity with an image, initials or an icon, with sizes, shapes, styles, presence status, badges and avatar groups.",
+                    Path = "avatar",
+                    New = true,
+                    Related = new [] { "gravatar", "badge", "image" },
+                    Icon = "\ue853",
+                    Tags = new [] { "avatar", "avatargroup", "user", "profile", "picture", "initials", "persona" }
+                },
+                new Example
+                {
                     Name = "Gravatar",
                     Description = "Demonstration and configuration of the Radzen Blazor Gravatar component.",
                     Path = "gravatar",
@@ -4960,6 +5040,23 @@ namespace RadzenBlazorDemos
                     Description = "Blazor Badge component for displaying counts, labels, and status indicators with multiple styles and variants.",
                     Icon = "\uf7f1",
                     Tags = new[] { "badge", "link"}
+                },
+                new Example
+                {
+                    New = true,
+                    Toc = [ new () { Text = "Block content while data is loading", Anchor = "#loading" }, new () { Text = "Keyboard and focus", Anchor = "#keyboard" }, new () { Text = "Custom content and close on click", Anchor = "#template" }, new () { Text = "Full screen", Anchor = "#full-screen" } ],
+                    Name = "Overlay",
+                    Title = "Blazor Overlay and Busy Indicator | Free Radzen Blazor",
+                    Description = "The Blazor Overlay covers a part of the page or the whole page with a busy indicator and blocks mouse and keyboard interaction while data is loading.",
+                    Path = "overlay",
+                    Icon = "\ue53b",
+                    Tags = new [] { "overlay", "busy", "loading", "loader", "spinner", "block", "backdrop", "mask", "inert" },
+                    Related = new [] { "progressbar", "skeleton", "dialog" },
+                    Faq = new []
+                    {
+                        new FaqItem { Question = "How do I block a part of the page while data is loading in Blazor?", Answer = "Wrap the content in RadzenOverlay and set IsBusy to true while the operation runs. The content cannot be clicked or reached with the keyboard until it completes." },
+                        new FaqItem { Question = "How do I avoid a loading indicator that flashes?", Answer = "Set Delay so the overlay appears only when the operation takes longer, and MinimumDuration so a visible overlay stays long enough to be noticed." }
+                    }
                 },
                 new Example
                 {
@@ -5330,12 +5427,12 @@ namespace RadzenBlazorDemos
                 return example.Title ?? $"Blazor {example.Name} | Free Radzen Blazor";
             }
 
-            return "Free Blazor Components | 155+ UI controls by Radzen";
+            return "Free Blazor Components | 160+ UI controls by Radzen";
         }
 
         public string DescriptionFor(Example example)
         {
-            return example?.Description ?? "Free, open-source (MIT) Blazor component library with 155+ native UI controls - DataGrid, Scheduler, Charts, Spreadsheet, forms and more - for ASP.NET Core.";
+            return example?.Description ?? "Free, open-source (MIT) Blazor component library with 160+ native UI controls - DataGrid, Scheduler, Charts, Spreadsheet, forms and more - for ASP.NET Core.";
         }
     }
 }
