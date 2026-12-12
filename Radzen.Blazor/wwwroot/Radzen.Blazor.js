@@ -3667,7 +3667,7 @@ window.Radzen = {
              document.activeElement.closest('.rz-multiselect-filter-container') !== null))) {
         var elementToFocus = Radzen.activeElement;
         setTimeout(function () {
-            if (e && e.target && e.target.tabIndex != -1 && !(popup && popup.contains(e.target))) {
+            if (e && e.target && e.target.isConnected && e.target.tabIndex != -1 && !(popup && popup.contains(e.target))) {
                 elementToFocus = e.target;
             }
             if (elementToFocus && (document.activeElement == null || document.activeElement == document.body || popup && popup.contains(document.activeElement))) {
@@ -3753,6 +3753,21 @@ window.Radzen = {
             document.body.children[i].style.display = 'none';
         }
     }
+  },
+  rememberFocusWithin: function (el) {
+      if (!el) return;
+      var active = document.activeElement;
+      el.__rzFocusWithin = !!active && active.tagName === 'BUTTON' && el.contains(active);
+  },
+  restoreFocusWithin: function (el, selector) {
+      if (!el || !el.__rzFocusWithin) return;
+      el.__rzFocusWithin = false;
+      var active = document.activeElement;
+      if (active && active !== document.body && active.isConnected && !active.disabled) return;
+      var target = el.querySelector(selector);
+      if (target && !target.disabled) {
+          target.focus({ preventScroll: true });
+      }
   },
   focusFirstFocusableElement: function (el) {
       var focusable = Radzen.getFocusableElements(el);
