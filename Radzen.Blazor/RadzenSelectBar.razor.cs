@@ -131,9 +131,9 @@ namespace Radzen.Blazor
 
         void UpdateAllItems()
         {
-            allItems = items.Concat((Data != null ? Data.Cast<object>() : Enumerable.Empty<object>()).Select(i =>
+            allItems = items.Concat((Data != null ? Data.Cast<object>() : Enumerable.Empty<object>()).Select((i, index) =>
             {
-                var item = new RadzenSelectBarItem();
+                var item = new RadzenSelectBarItem() { UniqueID = $"{GetId()}-{index}" };
                 item.SetText($"{PropertyAccess.GetItemProperty(i, TextProperty)}");
                 item.SetValue(PropertyAccess.GetItemProperty(i, ValueProperty)!);
                 return item;
@@ -307,7 +307,7 @@ namespace Radzen.Blazor
 
         async Task OnKeyPress(KeyboardEventArgs args)
         {
-            var key = args.Code != null ? args.Code : args.Key;
+            var key = await GetLogicalArrowKeyAsync(args.Code != null ? args.Code : args.Key);
 
             var navigableItems = NavigableItems;
 

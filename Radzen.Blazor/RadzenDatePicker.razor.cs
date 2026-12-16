@@ -806,7 +806,6 @@ namespace Radzen.Blazor
 
             var newValue = new DateTime(CurrentDate.Year, CurrentDate.Month, CurrentDate.Day, newHour, CurrentDate.Minute, CurrentDate.Second);
 
-            hour = newValue.Hour;
             await UpdateValueFromTime(newValue);
         }
 
@@ -888,6 +887,10 @@ namespace Radzen.Blazor
 
             newValue = ClampToMinMax(newValue);
 
+            hour = null;
+            minutes = null;
+            seconds = null;
+
             if (ShowTimeOkButton && !Immediate)
             {
                 if (!_hasUncommittedTimeChange)
@@ -967,7 +970,6 @@ namespace Radzen.Blazor
 
             var newValue = new DateTime(CurrentDate.Year, CurrentDate.Month, CurrentDate.Day, newHour > 23 || newHour < 0 ? 0 : newHour, newMinute, newSecond);
 
-            hour = newValue.Hour;
             await UpdateValueFromTime(newValue);
         }
 
@@ -975,7 +977,6 @@ namespace Radzen.Blazor
         {
             var newValue = new DateTime(CurrentDate.Year, CurrentDate.Month, CurrentDate.Day, CurrentDate.Hour, v, CurrentDate.Second);
 
-            minutes = newValue.Minute;
             await UpdateValueFromTime(newValue);
         }
 
@@ -983,7 +984,6 @@ namespace Radzen.Blazor
         {
             var newValue = new DateTime(CurrentDate.Year, CurrentDate.Month, CurrentDate.Day, CurrentDate.Hour, CurrentDate.Minute, v);
 
-            seconds = newValue.Second;
             await UpdateValueFromTime(newValue);
         }
 
@@ -1035,6 +1035,10 @@ namespace Radzen.Blazor
 
             if(Min.HasValue && CurrentDate < Min.Value || Max.HasValue && CurrentDate > Max.Value)
             {
+                hour = null;
+                minutes = null;
+                seconds = null;
+
                 return;
             }
 
@@ -1057,7 +1061,11 @@ namespace Radzen.Blazor
                     date = new DateTime(date.Year, date.Month, date.Day, date.Hour, date.Minute, seconds.Value);
                 }
 
-                Value = date;
+                hour = null;
+                minutes = null;
+                seconds = null;
+
+                Value = ClampToMinMax(date);
 
                 await OnChange();
 

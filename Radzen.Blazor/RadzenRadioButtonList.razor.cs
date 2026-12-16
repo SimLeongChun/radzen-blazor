@@ -114,9 +114,9 @@ namespace Radzen.Blazor
 
         void UpdateAllItems()
         {
-            allItems = items.Concat((Data != null ? Data.Cast<object>() : Enumerable.Empty<object>()).Select(i =>
+            allItems = items.Concat((Data != null ? Data.Cast<object>() : Enumerable.Empty<object>()).Select((i, index) =>
             {
-                var item = new RadzenRadioButtonListItem<TValue>();
+                var item = new RadzenRadioButtonListItem<TValue>() { UniqueID = $"{GetId()}-{index}" };
                 item.SetText((string?)PropertyAccess.GetItemProperty(i, TextProperty) ?? string.Empty);
                 item.SetValue((TValue)PropertyAccess.GetItemProperty(i, ValueProperty)!);
 
@@ -296,7 +296,7 @@ namespace Radzen.Blazor
 
         async Task OnKeyPress(KeyboardEventArgs args)
         {
-            var key = args.Code != null ? args.Code : args.Key;
+            var key = await GetLogicalArrowKeyAsync(args.Code != null ? args.Code : args.Key);
 
             var item = allItems.ElementAtOrDefault(focusedIndex) ?? allItems.FirstOrDefault();
 
