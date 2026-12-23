@@ -21,6 +21,8 @@ class XlsxWriter(Workbook sourceWorkbook)
     private static string PixelsToEmu(double pixels) =>
         ((long)Math.Round(pixels * EmuPerPixel)).ToString(CultureInfo.InvariantCulture);
 
+    private static double PixelsToPoints(double pixels) => pixels * (72.0 / 96.0);
+
     private readonly IReadOnlyList<Worksheet> sheets = sourceWorkbook.Sheets;
 
     private const int ScratchLength = 64;
@@ -1223,6 +1225,7 @@ class XlsxWriter(Workbook sourceWorkbook)
     {
         var saved = session.Sheet!;
         var writer = saved.Writer!;
+        WriteStyledRowsAfter(writer, saved.Sheet, saved.Last);
         writer.WriteEndElement();
 
         foreach (var element in saved.Document.Root!.Elements().SkipWhile(e => e.Name != SheetDataElement).Skip(1))
@@ -1362,7 +1365,8 @@ class XlsxWriter(Workbook sourceWorkbook)
     {
         return new XElement(XName.Get("sheetFormatPr", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
             new XAttribute("defaultColWidth", ColumnWidthConversion.PixelsToChars(sheet.Columns.Size)),
-            new XAttribute("defaultRowHeight", "14.25"));
+            new XAttribute("defaultRowHeight", PixelsToPoints(sheet.Rows.Size)),
+            new XAttribute("customHeight", "1"));
     }
 
     private static XElement CreatePageMargins()
@@ -1722,12 +1726,14 @@ class XlsxWriter(Workbook sourceWorkbook)
 
         var placeholders = CreateMergePlaceholders(sheet);
         var styledRows = CollectStyledRowIndices(sheet);
+        var lastHiddenRow = sheet.Rows.GetHiddenIndices().DefaultIfEmpty(-1).Max();
 
         var cellIndex = 0;
         var placeholderIndex = 0;
         var styledRowIndex = 0;
 
-        while (cellIndex < count || placeholderIndex < placeholders.Count || styledRowIndex < styledRows.Count)
+        while (cellIndex < count || placeholderIndex < placeholders.Count
+            || (styledRowIndex < styledRows.Count && styledRows[styledRowIndex] <= lastHiddenRow))
         {
             var row = int.MaxValue;
 
@@ -1820,6 +1826,19 @@ class XlsxWriter(Workbook sourceWorkbook)
         return last;
     }
 
+    private void WriteStyledRowsAfter(XmlWriter writer, Worksheet sheet, int last)
+    {
+        foreach (var row in CollectStyledRowIndices(sheet))
+        {
+            if (row > last)
+            {
+                WriteRowStart(writer, sheet, row, firstColumn: -1, lastColumn: -1);
+                writer.WriteEndElement();
+                last = row;
+            }
+        }
+    }
+
     private void WriteRowStart(XmlWriter writer, Worksheet sheet, int row, int firstColumn, int lastColumn)
     {
         writer.WriteStartElement("row", Main);
@@ -1827,7 +1846,7 @@ class XlsxWriter(Workbook sourceWorkbook)
 
         if (Math.Abs(sheet.Rows[row] - sheet.Rows.Size) > 1e-6)
         {
-            writer.WriteAttributeString("ht", XmlConvert.ToString(sheet.Rows[row]));
+            writer.WriteAttributeString("ht", XmlConvert.ToString(PixelsToPoints(sheet.Rows[row])));
             writer.WriteAttributeString("customHeight", "1");
         }
 

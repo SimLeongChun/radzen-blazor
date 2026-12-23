@@ -646,6 +646,7 @@ public class Workbook
     /// <remarks>
     /// <para>
     /// Rows are read once and are not retained. Shared-string memory grows with distinct text.
+    /// A row that has only a height is not a built row, and an appended row in its place takes that height. Rows are appended below hidden rows.
     /// Tables ending at the last built row extend over appended rows unless they have a totals row.
     /// The workbook is not mutated.
     /// </para>
