@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using System.Threading;
 
@@ -40,9 +41,9 @@ static class NumberFormatParser
         var parts = SplitSections(formatCode);
         var sections = new List<FormatSection>();
 
-        for (var i = 0; i < parts.Count; i++)
+        foreach (var part in parts)
         {
-            sections.Add(ParseSection(parts[i], i));
+            sections.Add(ParseSection(part));
         }
 
         return new ParsedFormat(sections);
@@ -96,7 +97,7 @@ static class NumberFormatParser
         return sections;
     }
 
-    private static FormatSection ParseSection(string section, int index)
+    private static FormatSection ParseSection(string section)
     {
         var tokens = Tokenize(section);
         var isDate = false;
@@ -105,6 +106,7 @@ static class NumberFormatParser
         var exponentFormat = "";
         var hasThousands = false;
         var thousandsScale = 0;
+        var pendingCommas = 0;
         var integerZeros = 0;
         var integerHashes = 0;
         var decimalPlaces = 0;
@@ -112,20 +114,28 @@ static class NumberFormatParser
         var decimalSpacePlaceholders = 0;
         var inDecimal = false;
         var is12Hour = false;
-        var hasParens = false;
         var hasDigitPlaceholders = false;
         var prefix = new StringBuilder();
         var suffix = new StringBuilder();
         string? sectionColor = null;
+        FormatCondition? condition = null;
 
         // Single pass: extract color, detect date tokens, and parse number format
         var seenDigit = false;
 
-        foreach (var token in tokens)
+        for (var i = 0; i < tokens.Count; i++)
         {
+            var token = tokens[i];
+
             if (token.Type == TokenType.ColorCode)
             {
                 sectionColor ??= token.Text;
+                continue;
+            }
+
+            if (token.Type == TokenType.Condition)
+            {
+                condition ??= FormatCondition.Parse(token.Text);
                 continue;
             }
 
@@ -142,6 +152,12 @@ static class NumberFormatParser
 
             if (!isDate)
             {
+                if (IsDigitPlaceholder(token) && pendingCommas > 0)
+                {
+                    hasThousands |= !inDecimal;
+                    pendingCommas = 0;
+                }
+
                 switch (token.Type)
                 {
                     case TokenType.Zero:
@@ -183,12 +199,14 @@ static class NumberFormatParser
                         }
                         break;
                     case TokenType.Decimal:
+                        thousandsScale += pendingCommas;
+                        pendingCommas = 0;
                         inDecimal = true;
                         break;
                     case TokenType.Comma:
-                        if (seenDigit && !inDecimal)
+                        if (pendingCommas > 0 || (i > 0 && IsDigitPlaceholder(tokens[i - 1])))
                         {
-                            hasThousands = true;
+                            pendingCommas++;
                         }
                         break;
                     case TokenType.Percent:
@@ -222,7 +240,6 @@ static class NumberFormatParser
                         }
                         break;
                     case TokenType.OpenParen:
-                        hasParens = true;
                         if (!seenDigit)
                         {
                             prefix.Append('(');
@@ -235,42 +252,18 @@ static class NumberFormatParser
             }
         }
 
-        if (!isDate)
-        {
-            // Check for trailing commas (scaling)
-            var trimmed = section.TrimEnd();
-            var trailingCommas = 0;
-            for (var i = trimmed.Length - 1; i >= 0; i--)
-            {
-                if (trimmed[i] == ',')
-                {
-                    trailingCommas++;
-                }
-                else
-                {
-                    break;
-                }
-            }
-            if (trailingCommas > 0 && !hasThousands)
-            {
-                thousandsScale = trailingCommas;
-            }
-        }
-
         return new FormatSection
         {
             Tokens = tokens,
-            Index = index,
             IsDate = isDate,
             IsPercentage = isPercentage,
             HasThousandsSeparator = hasThousands,
-            ThousandsScale = thousandsScale,
+            ThousandsScale = thousandsScale + pendingCommas,
             IntegerZeros = integerZeros,
             IntegerHashes = integerHashes,
             DecimalPlaces = decimalPlaces,
             DecimalZeros = decimalZeros,
             Is12Hour = is12Hour,
-            HasParens = hasParens,
             HasDigitPlaceholders = hasDigitPlaceholders,
             Prefix = prefix.ToString(),
             Suffix = isPercentage ? "%" + suffix.ToString() : suffix.ToString(),
@@ -278,8 +271,12 @@ static class NumberFormatParser
             ExponentFormat = exponentFormat,
             DecimalSpacePlaceholders = decimalSpacePlaceholders,
             Color = sectionColor,
+            Condition = condition,
         };
     }
+
+    private static bool IsDigitPlaceholder(FormatToken token) =>
+        token.Type is TokenType.Zero or TokenType.Hash or TokenType.QuestionMark;
 
     private static List<FormatToken> Tokenize(string section)
     {
@@ -313,7 +310,7 @@ static class NumberFormatParser
                 continue;
             }
 
-            // Bracket (color codes, conditions)
+            // Bracket (color codes, currency, conditions)
             if (c == '[')
             {
                 var end = section.IndexOf(']', i + 1, StringComparison.Ordinal);
@@ -324,6 +321,15 @@ static class NumberFormatParser
                     if (colorCss is not null)
                     {
                         tokens.Add(new FormatToken(TokenType.ColorCode, colorCss));
+                    }
+                    else if (bracketContent is ['$', ..])
+                    {
+                        var locale = bracketContent.IndexOf('-', StringComparison.Ordinal);
+                        tokens.Add(new FormatToken(TokenType.Literal, locale > 0 ? bracketContent[1..locale] : bracketContent[1..]));
+                    }
+                    else if (bracketContent is ['<' or '>' or '=', ..])
+                    {
+                        tokens.Add(new FormatToken(TokenType.Condition, bracketContent));
                     }
                     i = end + 1;
                 }
@@ -566,7 +572,7 @@ internal enum TokenType
     Year, Month, Day, Hour, Minute, Second, AmPm,
     OpenParen, CloseParen,
     Exponent, Underscore, Asterisk, QuestionMark,
-    ColorCode
+    ColorCode, Condition
 }
 
 internal sealed class FormatToken
@@ -576,10 +582,45 @@ internal sealed class FormatToken
     public FormatToken(TokenType type, string text) { Type = type; Text = text; }
 }
 
+internal readonly record struct FormatCondition(string Operator, double Operand)
+{
+    public static FormatCondition? Parse(string text)
+    {
+        var length = text is ['<', '>' or '=', ..] or ['>', '=', ..] ? 2 : 1;
+
+        return double.TryParse(text.AsSpan(length), NumberStyles.Float, CultureInfo.InvariantCulture, out var operand)
+            ? new FormatCondition(text[..length], operand)
+            : null;
+    }
+
+    public bool Matches(double value) => Operator switch
+    {
+        "<" => value < Operand,
+        "<=" => value <= Operand,
+        ">" => value > Operand,
+        ">=" => value >= Operand,
+        "<>" => value != Operand,
+        _ => value == Operand
+    };
+
+    public bool CanMatchNonNegative => Operator switch
+    {
+        "<" => Operand > 0,
+        "<=" or "=" => Operand >= 0,
+        _ => true
+    };
+
+    public bool ElseShowsNegativeSign => Operator switch
+    {
+        "=" => true,
+        ">" or ">=" => Operand > 0,
+        _ => false
+    };
+}
+
 internal sealed class FormatSection
 {
     public List<FormatToken> Tokens { get; init; } = new();
-    public int Index { get; init; }
     public bool IsDate { get; init; }
     public bool IsPercentage { get; init; }
     public bool HasThousandsSeparator { get; init; }
@@ -589,7 +630,6 @@ internal sealed class FormatSection
     public int DecimalPlaces { get; init; }
     public int DecimalZeros { get; init; }
     public bool Is12Hour { get; init; }
-    public bool HasParens { get; init; }
     public bool HasDigitPlaceholders { get; init; }
     public string Prefix { get; init; } = string.Empty;
     public string Suffix { get; init; } = string.Empty;
@@ -597,4 +637,5 @@ internal sealed class FormatSection
     public string ExponentFormat { get; init; } = string.Empty;
     public int DecimalSpacePlaceholders { get; init; }
     public string? Color { get; init; }
+    public FormatCondition? Condition { get; init; }
 }

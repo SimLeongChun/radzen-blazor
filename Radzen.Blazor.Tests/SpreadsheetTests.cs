@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using Radzen.Blazor;
@@ -1982,5 +1984,228 @@ public class SpreadsheetTests
         c.SetParametersAndRender(p => p.Add(x => x.Visible, true));
 
         Assert.Equal(2, ctx.JSInterop.Invocations.Count(i => i.Identifier == "Radzen.createSpreadsheet"));
+    }
+
+    private static Workbook NewScrollableWorkbook()
+    {
+        var wb = new Workbook();
+        wb.AddSheet("Sheet1", 200, 60);
+        wb.AddSheet("Sheet2", 200, 60);
+        return wb;
+    }
+
+    private static (double Left, double Top)[] ScrollCalls(TestContext ctx) =>
+        [.. ctx.JSInterop.Invocations
+            .Where(i => i.Identifier == "Radzen.scrollElementTo")
+            .Select(i => ((double)i.Arguments[1]!, (double)i.Arguments[2]!))];
+
+    [Fact]
+    public async Task ReplacingWorkbook_ScrollsElementToTheOrigin()
+    {
+        using var ctx = CreateContext();
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p.Add(x => x.Workbook, NewScrollableWorkbook()));
+        var grid = c.FindComponent<VirtualGrid>().Instance;
+        await c.InvokeAsync(() => grid.OnScroll(2000, 1500));
+
+        Assert.Empty(ScrollCalls(ctx));
+
+        c.SetParametersAndRender(p => p.Add(x => x.Workbook, NewScrollableWorkbook()));
+
+        Assert.Equal([(0, 0)], ScrollCalls(ctx));
+    }
+
+    [Fact]
+    public async Task ChangingSheet_ScrollsElementToTheOffsetsOfThatSheet()
+    {
+        using var ctx = CreateContext();
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p.Add(x => x.Workbook, NewScrollableWorkbook()));
+        var grid = c.FindComponent<VirtualGrid>().Instance;
+        await c.InvokeAsync(() => grid.OnScroll(2000, 1500));
+
+        c.SetParametersAndRender(p => p.Add(x => x.SelectedSheetIndex, 1));
+        c.SetParametersAndRender(p => p.Add(x => x.SelectedSheetIndex, 0));
+
+        Assert.Equal([(0, 0), (2000, 1500)], ScrollCalls(ctx));
+    }
+
+    private sealed class ScrollAfterSheetChangeHost : ComponentBase
+    {
+        private readonly Workbook workbook = NewScrollableWorkbook();
+        private RadzenSpreadsheet? spreadsheet;
+        private bool scroll;
+
+        [Parameter]
+        public int Index { get; set; }
+
+        protected override void OnParametersSet() => scroll = Index == 1;
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<RadzenSpreadsheet>(0);
+            builder.AddAttribute(1, nameof(RadzenSpreadsheet.Workbook), workbook);
+            builder.AddAttribute(2, nameof(RadzenSpreadsheet.SelectedSheetIndex), Index);
+            builder.AddComponentReferenceCapture(3, value => spreadsheet = (RadzenSpreadsheet)value);
+            builder.CloseComponent();
+        }
+
+        protected override async Task OnAfterRenderAsync(bool firstRender)
+        {
+            if (scroll)
+            {
+                scroll = false;
+                await spreadsheet!.ScrollToAsync(new CellRef(150, 0));
+            }
+        }
+    }
+
+    [Fact]
+    public void ScrollToAsync_AfterSheetChange_IsNotUndone()
+    {
+        using var ctx = CreateContext();
+        var c = ctx.RenderComponent<ScrollAfterSheetChangeHost>();
+
+        c.SetParametersAndRender(p => p.Add(x => x.Index, 1));
+
+        var last = ScrollCalls(ctx).Last();
+        Assert.True(last.Top > 0, $"The last scroll went to {last}.");
+    }
+
+    [Fact]
+    public async Task ScrollToAsync_InSelectedSheetIndexChanged_ScrollsTheNewSheet()
+    {
+        using var ctx = CreateContext();
+        var workbook = NewScrollableWorkbook();
+        workbook.Sheets[1].Rows[0] = 500;
+        RadzenSpreadsheet? spreadsheet = null;
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p
+            .Add(x => x.Workbook, workbook)
+            .Add(x => x.SelectedSheetIndexChanged, _ => spreadsheet!.ScrollToAsync(new CellRef(150, 0))));
+        spreadsheet = c.Instance;
+
+        var tabs = c.FindComponents<RadzenTabs>().Single(t => t.Instance.TabPosition == TabPosition.Bottom);
+        await c.InvokeAsync(() => tabs.Instance.Change.InvokeAsync(1));
+
+        var expected = new SheetView(workbook.Sheets[1]).GetRowPixelRange(150).End - 600;
+        Assert.Equal((0, expected), ScrollCalls(ctx).Last());
+    }
+
+    [Fact]
+    public void ScrollToAsync_InSelectedSheetIndexChanged_AfterAddSheetClick_IsNotUndone()
+    {
+        using var ctx = CreateContext();
+        RadzenSpreadsheet? spreadsheet = null;
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p
+            .Add(x => x.Workbook, NewScrollableWorkbook())
+            .Add(x => x.SelectedSheetIndexChanged, _ => spreadsheet!.ScrollToAsync(new CellRef(90, 0))));
+        spreadsheet = c.Instance;
+
+        c.Find(".rz-spreadsheet-add-sheet").Click();
+
+        var last = ScrollCalls(ctx).Last();
+        Assert.True(last.Top > 0, $"The last scroll went to {last}.");
+    }
+
+    [Fact]
+    public async Task ScrollToAsync_InWorkbookChanged_IsNotUndone()
+    {
+        using var ctx = CreateContext();
+        IRenderedComponent<RadzenSpreadsheet>? c = null;
+        c = ctx.RenderComponent<RadzenSpreadsheet>(p => p
+            .Add(x => x.Workbook, NewScrollableWorkbook())
+            .Add(x => x.WorkbookChanged, async wb =>
+            {
+                await c!.Instance.ScrollToAsync(new CellRef(150, 0));
+                c.SetParametersAndRender(p => p.Add(x => x.Workbook, wb));
+            }));
+
+        await c.InvokeAsync(() => c.Instance.LoadWorkbookAsync(NewScrollableWorkbook()));
+
+        var last = ScrollCalls(ctx).Last();
+        Assert.True(last.Top > 0, $"The last scroll went to {last}.");
+    }
+
+    [Fact]
+    public async Task ScrollToAsync_WithoutWorkbook_DoesNotScrollTheNextWorkbook()
+    {
+        using var ctx = CreateContext();
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p.Add(x => x.Workbook, NewScrollableWorkbook()));
+
+        c.SetParametersAndRender(p => p.Add(x => x.Workbook, null));
+        await c.InvokeAsync(() => c.Instance.ScrollToAsync(new CellRef(150, 0)));
+        c.SetParametersAndRender(p => p.Add(x => x.Workbook, NewScrollableWorkbook()));
+
+        Assert.DoesNotContain(ScrollCalls(ctx), call => call.Top > 0);
+    }
+
+    [Fact]
+    public async Task ScrollToAsync_WhileHidden_DoesNotScrollAnotherSheet()
+    {
+        using var ctx = CreateContext();
+        var workbook = NewScrollableWorkbook();
+        workbook.AddSheet("Sheet3", 200, 60);
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p.Add(x => x.Workbook, workbook));
+
+        c.SetParametersAndRender(p => p.Add(x => x.Visible, false).Add(x => x.SelectedSheetIndex, 1));
+        await c.InvokeAsync(() => c.Instance.ScrollToAsync(new CellRef(150, 0)));
+        c.SetParametersAndRender(p => p.Add(x => x.Visible, true).Add(x => x.SelectedSheetIndex, 2));
+
+        Assert.DoesNotContain(ScrollCalls(ctx), call => call.Top > 0);
+    }
+
+    [Fact]
+    public async Task LoadWorkbookAsync_WithTheShownWorkbook_ResetsTheView()
+    {
+        using var ctx = CreateContext();
+        var workbook = NewScrollableWorkbook();
+        var c = ctx.RenderComponent<RadzenSpreadsheet>(p => p.Add(x => x.Workbook, workbook));
+        var grid = c.FindComponent<VirtualGrid>().Instance;
+        var view = grid.View;
+        await c.InvokeAsync(() => grid.OnScroll(2000, 1500));
+
+        await c.InvokeAsync(() => c.Instance.LoadWorkbookAsync(workbook));
+
+        Assert.NotSame(view, grid.View);
+        Assert.Equal((0, 0), ScrollCalls(ctx).Last());
+    }
+
+    private sealed class TwoScrollsHost : ComponentBase
+    {
+        private readonly Workbook workbook = NewScrollableWorkbook();
+        private RadzenSpreadsheet? spreadsheet;
+        private bool scroll;
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<RadzenSpreadsheet>(0);
+            builder.AddAttribute(1, nameof(RadzenSpreadsheet.Workbook), workbook);
+            builder.AddAttribute(2, nameof(RadzenSpreadsheet.SelectedSheetIndexChanged), EventCallback.Factory.Create<int>(this, async _ =>
+            {
+                scroll = true;
+                await spreadsheet!.ScrollToAsync(new CellRef(90, 0));
+            }));
+            builder.AddComponentReferenceCapture(3, value => spreadsheet = (RadzenSpreadsheet)value);
+            builder.CloseComponent();
+        }
+
+        protected override async Task OnAfterRenderAsync(bool firstRender)
+        {
+            if (scroll)
+            {
+                scroll = false;
+                await spreadsheet!.ScrollToAsync(new CellRef(60, 0));
+            }
+        }
+    }
+
+    [Fact]
+    public void ScrollToAsync_LastRequestWins()
+    {
+        using var ctx = CreateContext();
+        var c = ctx.RenderComponent<TwoScrollsHost>();
+
+        c.Find(".rz-spreadsheet-add-sheet").Click();
+
+        var top = new SheetView(NewScrollableWorkbook().Sheets[0]).GetRowPixelRange(60).End - 600;
+        Assert.Equal((0, top), ScrollCalls(ctx).Last());
     }
 }
