@@ -11,10 +11,39 @@ namespace Radzen.Documents.Spreadsheet;
 /// <param name="count"></param>
 public class Axis(double size, int count)
 {
+    private double size = size;
+    private double originalSize = size;
+
     /// <summary>
-    /// The default size of an item of the axis.
+    /// Gets or sets the default size, in pixels, of the items of the axis that have no size of their own.
+    /// Saved as the default row height or default column width of the XLSX sheet.
+    /// Setting this property triggers a change event.
     /// </summary>
-    public double Size { get; internal set; } = size;
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is not finite or is less than 1.</exception>
+    public double Size
+    {
+        get => size;
+        set
+        {
+            if (!IsValidSize(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), "Size must be a finite number and at least 1.");
+            }
+
+            size = value;
+            TriggerChange();
+        }
+    }
+
+    internal static bool IsValidSize(double size) => double.IsFinite(size) && size >= 1;
+
+    internal bool HasChangedSize => size != originalSize;
+
+    internal void LoadSize(double value)
+    {
+        Size = value;
+        originalSize = value;
+    }
 
     private int count = count;
 
@@ -47,6 +76,8 @@ public class Axis(double size, int count)
     private readonly HashSet<int> hidden = [];
 
     private readonly HashSet<int> autoFit = [];
+
+    private readonly Dictionary<int, double> automaticSizes = [];
 
     private bool isUpdating;
 
@@ -209,6 +240,7 @@ public class Axis(double size, int count)
         DictionaryShift.Remap(data, Remap);
         DictionaryShift.Remap(hidden, Remap);
         DictionaryShift.Remap(autoFit, Remap);
+        DictionaryShift.Remap(automaticSizes, Remap);
     }
 
     internal void ShiftDown(int fromIndex, int count)
@@ -218,9 +250,32 @@ public class Axis(double size, int count)
         DictionaryShift.Remap(data, Remap);
         DictionaryShift.Remap(hidden, Remap);
         DictionaryShift.Remap(autoFit, Remap);
+        DictionaryShift.Remap(automaticSizes, Remap);
     }
 
     internal IEnumerable<int> GetCustomSizedIndices() => data.Keys;
+
+    internal bool HasOwnSize(int index) => data.ContainsKey(index);
+
+    internal void RestoreSize(int index, double size, bool isOwn)
+    {
+        if (isOwn)
+        {
+            this[index] = size;
+        }
+        else if (data.Remove(index))
+        {
+            TriggerChange();
+        }
+    }
+
+    internal void SetAutomaticSize(int index, double value)
+    {
+        this[index] = value;
+        automaticSizes[index] = value;
+    }
+
+    internal bool HasAutomaticSize(int index) => automaticSizes.TryGetValue(index, out var value) && value == this[index];
 
     internal IEnumerable<int> GetHiddenIndices() => hidden;
 

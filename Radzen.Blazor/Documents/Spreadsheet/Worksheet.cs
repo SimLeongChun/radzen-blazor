@@ -62,6 +62,8 @@ public partial class Worksheet
     /// Gets the column axis for the sheet, which defines the properties of the columns.
     /// </summary>
     public Axis Columns { get; }
+
+    internal string? BaseColumnWidth { get; set; }
     /// <summary>
     /// Gets the store for merged cells in the sheet, which manages cell merging and unmerging.
     /// </summary>
@@ -159,8 +161,13 @@ public partial class Worksheet
 
     internal void OnDrawingGeometryChanged(IAnchoredDrawing drawing) => DrawingGeometryChanged?.Invoke(drawing);
 
-    internal void AddImage(SheetImage image)
+    /// <summary>
+    /// Adds an image to the sheet.
+    /// </summary>
+    public void AddImage(SheetImage image)
     {
+        ArgumentNullException.ThrowIfNull(image);
+
         images.Add(image);
         ImagesChanged?.Invoke();
     }
@@ -344,10 +351,10 @@ public partial class Worksheet
 
         var shift = new AxisShift(index, count, isRow);
 
-        foreach (var rule in Validation.Ranges.SelectMany(Validation.GetValidators).OfType<DataValidationRule>().Distinct())
+        foreach (var (owner, rule) in Workbook.GetValidationRules(this))
         {
-            rule.Formula1 = Workbook.AdjustReference(rule.Formula1, this, this, shift);
-            rule.Formula2 = Workbook.AdjustReference(rule.Formula2, this, this, shift);
+            rule.Formula1 = Workbook.AdjustReference(rule.Formula1, owner, this, shift);
+            rule.Formula2 = Workbook.AdjustReference(rule.Formula2, owner, this, shift);
         }
 
         void ShiftAnchor(CellAnchor? anchor)

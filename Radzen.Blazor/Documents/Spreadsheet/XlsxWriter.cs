@@ -1364,7 +1364,9 @@ class XlsxWriter(Workbook sourceWorkbook)
     private static XElement CreateSheetFormatPr(Worksheet sheet)
     {
         return new XElement(XName.Get("sheetFormatPr", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
-            new XAttribute("defaultColWidth", ColumnWidthConversion.PixelsToChars(sheet.Columns.Size)),
+            sheet.BaseColumnWidth is not null && !sheet.Columns.HasChangedSize
+                ? new XAttribute("baseColWidth", sheet.BaseColumnWidth)
+                : new XAttribute("defaultColWidth", ColumnWidthConversion.PixelsToChars(sheet.Columns.Size)),
             new XAttribute("defaultRowHeight", PixelsToPoints(sheet.Rows.Size)),
             new XAttribute("customHeight", "1"));
     }
@@ -1419,7 +1421,7 @@ class XlsxWriter(Workbook sourceWorkbook)
         var autoFitWidths = ComputeAutoFitWidths(sheet);
 
         var colElements = Enumerable.Range(0, sheet.ColumnCount)
-            .Where(col => Math.Abs(sheet.Columns[col] - sheet.Columns.Size) > 1e-6 || sheet.Columns.IsAutoFit(col))
+            .Where(col => sheet.Columns.HasOwnSize(col) || sheet.Columns.IsAutoFit(col))
             .Select(col => new XElement(XName.Get("col", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
                 new XAttribute("min", col + 1),
                 new XAttribute("max", col + 1),
@@ -1844,10 +1846,14 @@ class XlsxWriter(Workbook sourceWorkbook)
         writer.WriteStartElement("row", Main);
         WriteNumberAttribute(writer, "r", row + 1);
 
-        if (Math.Abs(sheet.Rows[row] - sheet.Rows.Size) > 1e-6)
+        if (sheet.Rows.HasChangedSize || sheet.Rows.HasOwnSize(row))
         {
             writer.WriteAttributeString("ht", XmlConvert.ToString(PixelsToPoints(sheet.Rows[row])));
-            writer.WriteAttributeString("customHeight", "1");
+
+            if (!sheet.Rows.HasAutomaticSize(row))
+            {
+                writer.WriteAttributeString("customHeight", "1");
+            }
         }
 
         if (sheet.Rows.IsHidden(row))
@@ -2310,14 +2316,13 @@ class XlsxWriter(Workbook sourceWorkbook)
     {
         var formatCode = format.NumberFormat;
 
-        // Auto-apply default date format for date values without explicit format
-        if (string.IsNullOrEmpty(formatCode) && valueType == CellDataType.Date)
+        // Auto-apply default date format for date values without a format or with General
+        if (NumberFormat.IsGeneral(formatCode) && valueType == CellDataType.Date)
         {
             return 14; // mm/dd/yyyy
         }
 
-        if (string.IsNullOrEmpty(formatCode) ||
-            string.Equals(formatCode, "General", StringComparison.OrdinalIgnoreCase))
+        if (NumberFormat.IsGeneral(formatCode))
         {
             return 0;
         }
@@ -2971,12 +2976,31 @@ class XlsxWriter(Workbook sourceWorkbook)
                 andCriterion.Criteria.Select(c => SerializeCustomFilter(c))),
 
             InListCriterion inListCriterion => new XElement(XName.Get("filters", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
-                inListCriterion.Values.Select(v => new XElement(XName.Get("filter", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
-                    new XAttribute("val", v?.ToString() ?? "")))),
+                inListCriterion.Values.Contains(null) ? new XAttribute("blank", "1") : null,
+                inListCriterion.Values.Where(v => v is not (null or DateTime)).Select(v => new XElement(XName.Get("filter", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
+                    new XAttribute("val", v!.ToString() ?? ""))),
+                inListCriterion.DateGroups.Concat(inListCriterion.Values.OfType<DateTime>().Select(FilterDateGroup.FromDate)).Distinct().Select(SerializeDateGroup)),
 
             _ => new XElement(XName.Get("customFilters", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
                 SerializeCustomFilter(criterion))
         };
+    }
+
+    private static XElement SerializeDateGroup(FilterDateGroup group)
+    {
+        (string Name, int? Value)[] parts =
+        [
+            ("year", group.Year),
+            ("month", group.Month),
+            ("day", group.Day),
+            ("hour", group.Hour),
+            ("minute", group.Minute),
+            ("second", group.Second)
+        ];
+
+        return new XElement(XName.Get("dateGroupItem", "http://schemas.openxmlformats.org/spreadsheetml/2006/main"),
+            parts.Where(part => part.Value is not null).Select(part => new XAttribute(part.Name, part.Value!.Value)),
+            new XAttribute("dateTimeGrouping", parts.Last(part => part.Value is not null).Name));
     }
 
     private static XElement SerializeCustomFilter(FilterCriterion criterion)

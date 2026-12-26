@@ -248,6 +248,15 @@ public class OrCriterion : FilterCriterion
     public FilterCriterion[] Criteria { get; init; } = [];
 
     /// <inheritdoc/>
+    public override void OnApply(Worksheet sheet, RangeRef range)
+    {
+        foreach (var criterion in Criteria)
+        {
+            criterion.OnApply(sheet, range);
+        }
+    }
+
+    /// <inheritdoc/>
     public override bool Matches(Worksheet sheet, int row)
     {
         foreach (var criterion in Criteria)
@@ -278,6 +287,15 @@ public class AndCriterion : FilterCriterion
     /// Gets or sets the array of filter criteria that will be combined using a logical AND operation.
     /// </summary>
     public FilterCriterion[] Criteria { get; init; } = [];
+
+    /// <inheritdoc/>
+    public override void OnApply(Worksheet sheet, RangeRef range)
+    {
+        foreach (var criterion in Criteria)
+        {
+            criterion.OnApply(sheet, range);
+        }
+    }
 
     /// <inheritdoc/>
     public override bool Matches(Worksheet sheet, int row)
@@ -512,41 +530,188 @@ public class NotEqualToCriterion : FilterCriterionLeaf
 }
 
 /// <summary>
+/// Represents a period in the date list of an Excel filter: a year, or a month, day, hour, minute or second in it.
+/// The parts that are <c>null</c> match any date.
+/// </summary>
+public sealed record FilterDateGroup
+{
+    private static readonly TimeSpan SerialTolerance = TimeSpan.FromMilliseconds(0.5);
+
+    /// <summary>
+    /// Gets the year.
+    /// </summary>
+    public int Year { get; init; }
+
+    /// <summary>
+    /// Gets the month, from 1 to 12.
+    /// </summary>
+    public int? Month { get; init; }
+
+    /// <summary>
+    /// Gets the day of the month.
+    /// </summary>
+    public int? Day { get; init; }
+
+    /// <summary>
+    /// Gets the hour, from 0 to 23.
+    /// </summary>
+    public int? Hour { get; init; }
+
+    /// <summary>
+    /// Gets the minute.
+    /// </summary>
+    public int? Minute { get; init; }
+
+    /// <summary>
+    /// Gets the second.
+    /// </summary>
+    public int? Second { get; init; }
+
+    /// <summary>
+    /// Determines whether the specified date is in this period. A date less than half a millisecond before the next second
+    /// counts as that second, because XLSX files store dates as rounded numbers.
+    /// </summary>
+    public bool Contains(DateTime date) => Contains(FromDate(date));
+
+    internal bool Contains(FilterDateGroup date) =>
+        date.Year == Year &&
+        (Month is null || date.Month == Month) &&
+        (Day is null || date.Day == Day) &&
+        (Hour is null || date.Hour == Hour) &&
+        (Minute is null || date.Minute == Minute) &&
+        (Second is null || date.Second == Second);
+
+    internal FilterDateGroup WithPrecisionOf(FilterDateGroup group) => new()
+    {
+        Year = Year,
+        Month = group.Month is null ? null : Month,
+        Day = group.Day is null ? null : Day,
+        Hour = group.Hour is null ? null : Hour,
+        Minute = group.Minute is null ? null : Minute,
+        Second = group.Second is null ? null : Second
+    };
+
+    internal DateTime ToDate() => new(Year, Month ?? 1, Day ?? 1, Hour ?? 0, Minute ?? 0, Second ?? 0);
+
+    internal static FilterDateGroup FromDate(DateTime date)
+    {
+        if (date < DateTime.MaxValue - SerialTolerance)
+        {
+            date += SerialTolerance;
+        }
+
+        return new()
+        {
+            Year = date.Year,
+            Month = date.Month,
+            Day = date.Day,
+            Hour = date.Hour,
+            Minute = date.Minute,
+            Second = date.Second
+        };
+    }
+}
+
+/// <summary>
 /// Represents a filter criterion that checks if the value is in a predefined list of values.
 /// </summary>
 public class InListCriterion : FilterCriterionLeaf
 {
     /// <summary>
     /// Gets or sets the list of values that this filter criterion checks against.
+    /// A <c>null</c> item matches the values that Excel lists as (Blanks): no value, empty text and text with only spaces.
+    /// A <see cref="DateTime"/> item matches only dates in the same second (see <see cref="FilterDateGroup.Contains(DateTime)"/>), not numbers with the same serial number.
     /// </summary>
     public object?[] Values { get; init; } = [];
 
+    /// <summary>
+    /// Gets the list of periods that this filter criterion checks dates against.
+    /// A date matches if it is in one of the periods, or if it matches one of the <see cref="Values"/>.
+    /// </summary>
+    public IReadOnlyList<FilterDateGroup> DateGroups { get; init; } = [];
+
+    internal static bool IsBlank(object? value) => value is null || (value is string text && !text.AsSpan().ContainsAnyExcept(' '));
+
+    private Lookup? lookup;
+
     /// <inheritdoc/>
-    public override bool Matches(object? value)
+    public override void OnApply(Worksheet sheet, RangeRef range) => lookup = null;
+
+    /// <inheritdoc/>
+    public override bool Matches(Worksheet sheet, int row)
     {
-        foreach (var listValue in Values)
+        ArgumentNullException.ThrowIfNull(sheet);
+
+        if (!sheet.Cells.TryGet(row, Column, out var cell))
         {
-            if (Equals(value, listValue))
-            {
-                return true;
-            }
+            return Matches(null);
         }
 
-        if (value is not null && TryCoerce(value, out var numericValue))
+        var value = cell.GetFilterValue();
+
+        if (value is FilterDateGroup date)
         {
-            foreach (var listValue in Values)
+            return GetLookup().MatchesDate(date) || Matches(cell.Value);
+        }
+
+        return Matches(value);
+    }
+
+    /// <inheritdoc/>
+    public override bool Matches(object? value) => GetLookup().Matches(value);
+
+    private Lookup GetLookup() => lookup ??= new Lookup(this);
+
+    private sealed class Lookup
+    {
+        private readonly HashSet<object?> values;
+        private readonly bool hasBlank;
+        private readonly HashSet<double> numbers = [];
+        private readonly HashSet<FilterDateGroup> dates;
+        private readonly HashSet<FilterDateGroup> precisionMasks = [];
+
+        public Lookup(InListCriterion criterion)
+        {
+            values = [.. criterion.Values];
+            hasBlank = values.Contains(null);
+            dates = [.. criterion.DateGroups];
+
+            foreach (var value in criterion.Values)
             {
-                if (listValue is not null && TryCoerce(listValue, out var numericListValue))
+                if (value is DateTime date)
                 {
-                    if (numericValue == numericListValue)
-                    {
-                        return true;
-                    }
+                    dates.Add(FilterDateGroup.FromDate(date));
+                }
+                else if (TryCoerce(value, out var number) && !double.IsNaN(number))
+                {
+                    numbers.Add(number);
                 }
             }
+
+            foreach (var group in dates)
+            {
+                precisionMasks.Add(FilterDateGroup.FromDate(default).WithPrecisionOf(group));
+            }
         }
 
-        return false;
+        public bool Matches(object? value) =>
+            (hasBlank && IsBlank(value)) ||
+            values.Contains(value) ||
+            (numbers.Count > 0 && TryCoerce(value, out var number) && numbers.Contains(number)) ||
+            (value is DateTime date && MatchesDate(FilterDateGroup.FromDate(date)));
+
+        public bool MatchesDate(FilterDateGroup date)
+        {
+            foreach (var mask in precisionMasks)
+            {
+                if (dates.Contains(date.WithPrecisionOf(mask)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     /// <inheritdoc/>
@@ -747,16 +912,21 @@ public partial class Worksheet
     {
         ArgumentNullException.ThrowIfNull(filter);
 
+        AddFilterWithoutApplying(filter);
+
+        ApplyFilters();
+    }
+
+    internal void AddFilterWithoutApplying(SheetFilter filter)
+    {
         var existingFilter = GetFilter(filter.Range);
 
         if (existingFilter is not null)
         {
-            RemoveFilter(existingFilter);
+            filters.Remove(existingFilter);
         }
 
         filters.Add(filter);
-
-        ApplyFilters();
     }
 
     /// <summary>
@@ -838,7 +1008,7 @@ public partial class Worksheet
         Rows.EndUpdate();
     }
 
-    // Re-evaluate active filters by value after a sort (Excel parity). No-op when no filters
+    // Re-evaluate active filters by value after a sort (Excel parity) or a load. No-op when no filters
     // are active, so manually hidden rows are never disturbed.
     internal void ReapplyFilters()
     {

@@ -46,6 +46,16 @@ static class XlsxReader
             sheet.EndUpdate();
         }
 
+        if (workbook.Sheets.Any(sheet => sheet.Filters.Count > 0))
+        {
+            foreach (var sheet in workbook.Sheets)
+            {
+                sheet.ReapplyFilters();
+            }
+
+            workbook.RecalculateHiddenRowFormulas();
+        }
+
         ParseWorkbookProtection(archive, workbook);
 
         return workbook;
@@ -582,13 +592,13 @@ static class XlsxReader
         var sheet = new Worksheet(rows, columns) { Name = sheetInfo.Name };
         sheet.BeginUpdate();
 
-        var defaultRowHeight = ParseDefaultRowHeight(sheetDoc, sNs);
+        sheet.Rows.LoadSize(ParseDefaultRowHeight(sheetDoc, sNs));
 
         ParseSheetView(sheetDoc, sNs, sheet);
 
         ParseColumnWidths(sheetDoc, sNs, sheet, styleInfo);
 
-        ParseRowsAndCells(sheetRows, sNs, sheet, styleInfo, sharedStrings, defaultRowHeight);
+        ParseRowsAndCells(sheetRows, sNs, sheet, styleInfo, sharedStrings);
 
         ParseMergedCells(sheetDoc, sNs, sheet);
 
@@ -610,11 +620,13 @@ static class XlsxReader
         return sheet;
     }
 
-    private sealed class SheetRow(string? index, string? height)
+    private sealed class SheetRow(string? index, string? height, bool isCustomHeight)
     {
         public string? Index { get; } = index;
 
         public string? Height { get; } = height;
+
+        public bool IsCustomHeight { get; } = isCustomHeight;
 
         public List<SheetCell> Cells { get; } = [];
     }
@@ -709,7 +721,7 @@ static class XlsxReader
     {
         // ECMA-376 Part 1, 18.3.1.73: a row without r follows the previous row.
         var index = reader.GetAttribute("r") ?? (previousRow + 1).ToString(CultureInfo.InvariantCulture);
-        var row = new SheetRow(index, reader.GetAttribute("ht"));
+        var row = new SheetRow(index, reader.GetAttribute("ht"), reader.GetAttribute("customHeight") is "1" or "true");
         var hasRowNumber = int.TryParse(index, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rowNumber);
         var nextColumn = 0;
         string? previousReference = null;
@@ -847,7 +859,12 @@ static class XlsxReader
             var defaultHeight = sheetFormatPr.Attribute("defaultRowHeight")?.Value;
             if (defaultHeight is not null && double.TryParse(defaultHeight, NumberStyles.Float, CultureInfo.InvariantCulture, out var heightPoints))
             {
-                defaultRowHeight = Math.Round(heightPoints * (96.0 / 72.0));
+                var pixelHeight = Math.Round(heightPoints * (96.0 / 72.0));
+
+                if (Axis.IsValidSize(pixelHeight))
+                {
+                    defaultRowHeight = pixelHeight;
+                }
             }
         }
 
@@ -897,7 +914,16 @@ static class XlsxReader
         if (defaultColWidth is not null &&
             double.TryParse(defaultColWidth, NumberStyles.Float, CultureInfo.InvariantCulture, out var defaultWidth))
         {
-            sheet.Columns.Size = ColumnWidthConversion.CharsToPixels(defaultWidth, mdw);
+            var defaultPixelWidth = ColumnWidthConversion.CharsToPixels(defaultWidth, mdw);
+
+            if (Axis.IsValidSize(defaultPixelWidth))
+            {
+                sheet.Columns.LoadSize(defaultPixelWidth);
+            }
+        }
+        else if (defaultColWidth is null)
+        {
+            sheet.BaseColumnWidth = sheetFormatPr?.Attribute("baseColWidth")?.Value ?? "8";
         }
 
         var cols = sheetDoc.Descendants(sNs + "cols").FirstOrDefault();
@@ -918,10 +944,11 @@ static class XlsxReader
                 var bestFit = col.Attribute("bestFit")?.Value is "1" or "true";
                 var hasWidth = double.TryParse(col.Attribute("width")?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var colWidth);
                 var pixelWidth = ColumnWidthConversion.CharsToPixels(colWidth, mdw);
+                var isCustomWidth = col.Attribute("customWidth")?.Value is "1" or "true";
 
                 for (var i = minCol - 1; i <= maxCol - 1 && i < sheet.Columns.Count; i++)
                 {
-                    if (hasWidth)
+                    if (hasWidth && (isCustomWidth || pixelWidth != sheet.Columns.Size))
                     {
                         sheet.Columns[i] = pixelWidth;
                     }
@@ -935,17 +962,17 @@ static class XlsxReader
         }
     }
 
-    private static void ParseRowsAndCells(List<SheetRow> sheetRows, XNamespace sNs, Worksheet sheet, StyleInfo styleInfo, List<string> sharedStrings, double defaultRowHeight)
+    private static void ParseRowsAndCells(List<SheetRow> sheetRows, XNamespace sNs, Worksheet sheet, StyleInfo styleInfo, List<string> sharedStrings)
     {
         var sharedFormulas = new Dictionary<string, (string Formula, FormulaSyntaxTree Tree, CellRef Master)>();
 
         foreach (var row in sheetRows)
         {
-            ParseRow(row, sNs, sheet, styleInfo, sharedStrings, defaultRowHeight, sharedFormulas);
+            ParseRow(row, sNs, sheet, styleInfo, sharedStrings, sharedFormulas);
         }
     }
 
-    private static void ParseRow(SheetRow row, XNamespace sNs, Worksheet sheet, StyleInfo styleInfo, List<string> sharedStrings, double defaultRowHeight, Dictionary<string, (string Formula, FormulaSyntaxTree Tree, CellRef Master)> sharedFormulas)
+    private static void ParseRow(SheetRow row, XNamespace sNs, Worksheet sheet, StyleInfo styleInfo, List<string> sharedStrings, Dictionary<string, (string Formula, FormulaSyntaxTree Tree, CellRef Master)> sharedFormulas)
     {
         var rowIndex = row.Index;
         var rowHeight = row.Height;
@@ -961,12 +988,15 @@ static class XlsxReader
                     // 1 point = 1/72 inch, 1 inch = 96 pixels (standard DPI)
                     // So: pixels = points * (96/72) = points * 1.333...
                     var pixelHeight = Math.Round(heightPoints * (96.0 / 72.0));
-                    sheet.Rows[actualRowIndex] = pixelHeight;
-                }
-                else
-                {
-                    // Use default row height if no custom height specified
-                    sheet.Rows[actualRowIndex] = defaultRowHeight;
+
+                    if (row.IsCustomHeight)
+                    {
+                        sheet.Rows[actualRowIndex] = pixelHeight;
+                    }
+                    else if (pixelHeight != sheet.Rows.Size)
+                    {
+                        sheet.Rows.SetAutomaticSize(actualRowIndex, pixelHeight);
+                    }
                 }
             }
         }
@@ -1327,7 +1357,7 @@ static class XlsxReader
             var percent = top10Element.Attribute("percent")?.Value == "1";
             if (int.TryParse(val, NumberStyles.Any, CultureInfo.InvariantCulture, out var count))
             {
-                sheet.AddFilter(new SheetFilter(
+                sheet.AddFilterWithoutApplying(new SheetFilter(
                     new TopFilterCriterion
                     {
                         Column = actualColumn,
@@ -1345,7 +1375,7 @@ static class XlsxReader
         if (dynElement is not null)
         {
             var typeAttr = dynElement.Attribute("type")?.Value;
-            sheet.AddFilter(new SheetFilter(
+            sheet.AddFilterWithoutApplying(new SheetFilter(
                 new DynamicFilterCriterion
                 {
                     Column = actualColumn,
@@ -1366,7 +1396,7 @@ static class XlsxReader
             var fontColor = colorElement.Attribute("cellColor")?.Value == "0";
             if (!string.IsNullOrEmpty(color))
             {
-                sheet.AddFilter(new SheetFilter(
+                sheet.AddFilterWithoutApplying(new SheetFilter(
                     new CellColorFilterCriterion
                     {
                         Column = actualColumn,
@@ -1384,12 +1414,12 @@ static class XlsxReader
         if (customFiltersElement is not null)
         {
             var criterion = DeserializeFilterCriterion(customFiltersElement, actualColumn);
-            sheet.AddFilter(new SheetFilter(criterion, sliceRange));
+            sheet.AddFilterWithoutApplying(new SheetFilter(criterion, sliceRange));
         }
         else if (filtersElement is not null)
         {
             var criterion = DeserializeFilterCriterion(filtersElement, actualColumn);
-            sheet.AddFilter(new SheetFilter(criterion, sliceRange));
+            sheet.AddFilterWithoutApplying(new SheetFilter(criterion, sliceRange));
         }
     }
 
@@ -2376,16 +2406,51 @@ static class XlsxReader
         else if (element.Name.LocalName == "filters")
         {
             var filters = element.Elements(ns + "filter").ToList();
-            if (filters.Count == 0)
+            var blank = element.Attribute("blank")?.Value is "1" or "true";
+
+            var dateGroups = element.Elements(ns + "dateGroupItem").Select(DeserializeDateGroup).ToArray();
+
+            if (filters.Count == 0 && dateGroups.Length == 0 && !blank)
             {
                 throw new NotSupportedException("No filter elements found in filters");
             }
 
-            var values = filters.Select(f => f.Attribute("val")?.Value).ToArray();
-            return new InListCriterion { Column = columnIndex, Values = values };
+            var values = filters.Select(f => f.Attribute("val")?.Value).ToList();
+
+            if (blank)
+            {
+                values.Add(null);
+            }
+
+            return new InListCriterion { Column = columnIndex, Values = [.. values], DateGroups = dateGroups };
         }
 
         throw new NotSupportedException($"Filter element type {element.Name.LocalName} is not supported for deserialization.");
+    }
+
+    private static FilterDateGroup DeserializeDateGroup(XElement element)
+    {
+        var partCount = element.Attribute("dateTimeGrouping")?.Value switch
+        {
+            "year" => 1,
+            "month" => 2,
+            "day" => 3,
+            "hour" => 4,
+            "minute" => 5,
+            _ => 6
+        };
+
+        int? Part(int position, string name) => position <= partCount ? (int?)element.Attribute(name) : null;
+
+        return new FilterDateGroup
+        {
+            Year = Part(1, "year") ?? 0,
+            Month = Part(2, "month"),
+            Day = Part(3, "day"),
+            Hour = Part(4, "hour"),
+            Minute = Part(5, "minute"),
+            Second = Part(6, "second")
+        };
     }
 
     private static FilterCriterion DeserializeCustomFilter(XElement element, int columnIndex)
