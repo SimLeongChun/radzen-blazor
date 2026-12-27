@@ -1409,7 +1409,9 @@ static class XlsxReader
         }
 
         var customFiltersElement = filterColumn.Element(sNs + "customFilters");
-        var filtersElement = filterColumn.Element(sNs + "filters");
+        XNamespace richDataNs = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata2";
+        var filtersElement = filterColumn.Element(sNs + "filters") ?? filterColumn.Descendants(richDataNs + "filters")
+            .FirstOrDefault(filters => filters.HasElements && filters.Elements().All(item => item.Attribute("key") is null));
 
         if (customFiltersElement is not null)
         {
@@ -2463,7 +2465,7 @@ static class XlsxReader
             "equal" => string.IsNullOrEmpty(value)
                 ? new IsNullCriterion { Column = columnIndex }
                 : new EqualToCriterion { Column = columnIndex, Value = value },
-            "notEqual" => new NotEqualToCriterion { Column = columnIndex, Value = value },
+            "notEqual" => new NotEqualToCriterion { Column = columnIndex, Value = InListCriterion.IsBlank(value) ? null : value },
             "greaterThan" => new GreaterThanCriterion { Column = columnIndex, Value = value },
             "lessThan" => new LessThanCriterion { Column = columnIndex, Value = value },
             "greaterThanOrEqual" => new GreaterThanOrEqualCriterion { Column = columnIndex, Value = value },

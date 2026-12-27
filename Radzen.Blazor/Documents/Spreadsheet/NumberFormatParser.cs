@@ -144,8 +144,7 @@ static class NumberFormatParser
                 is12Hour = true;
             }
 
-            if (token.Type is TokenType.Year or TokenType.Month or TokenType.Day
-                or TokenType.Hour or TokenType.Minute or TokenType.Second or TokenType.AmPm)
+            if (IsDateToken(token))
             {
                 isDate = true;
             }
@@ -275,7 +274,11 @@ static class NumberFormatParser
         };
     }
 
-    private static bool IsDigitPlaceholder(FormatToken token) =>
+    internal static bool IsDateToken(FormatToken token) =>
+        token.Type is TokenType.Year or TokenType.Month or TokenType.Day
+            or TokenType.Hour or TokenType.Minute or TokenType.Second or TokenType.AmPm;
+
+    internal static bool IsDigitPlaceholder(FormatToken token) =>
         token.Type is TokenType.Zero or TokenType.Hash or TokenType.QuestionMark;
 
     private static List<FormatToken> Tokenize(string section)
@@ -524,7 +527,8 @@ static class NumberFormatParser
                 continue;
             }
 
-            // Skip unknown
+            // Dates show any other character as it is, like Excel. Numbers skip it.
+            tokens.Add(new FormatToken(TokenType.Other, c.ToString()));
             i++;
         }
 
@@ -568,7 +572,7 @@ internal sealed class ParsedFormat
 
 internal enum TokenType
 {
-    Literal, Zero, Hash, Decimal, Comma, Percent,
+    Literal, Other, Zero, Hash, Decimal, Comma, Percent,
     Year, Month, Day, Hour, Minute, Second, AmPm,
     OpenParen, CloseParen,
     Exponent, Underscore, Asterisk, QuestionMark,

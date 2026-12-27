@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -183,6 +184,32 @@ public class XlsxFilterListTests
         Assert.Equal([1, 2, 3], VisibleRows(sheet));
     }
 
+    private static string RichFilter(string content) =>
+        "<extLst><ext uri=\"{1AD28BCE-077C-4C59-8B6E-1921CE8616D4}\">" +
+        $"<filterColumn xmlns=\"http://schemas.microsoft.com/office/spreadsheetml/2017/richdata2\">{content}</filterColumn></ext></extLst>";
+
+    [Theory]
+    [InlineData("", new[] { 1 })]
+    [InlineData("<filter val=\"5\"/>", new[] { 1, 2 })]
+    [InlineData("<filter val=\"5\"/><filter val=\"Apple\"/><filter blank=\"1\"/>", new[] { 1, 2, 3, 4 })]
+    public void Load_RichFilter_ShowsTheSameRowsAfterSave(string values, int[] expected)
+    {
+        var sheet = Load(RichFilter($"<filters>{values}<dateGroupItem year=\"2026\" month=\"1\" day=\"2\" dateTimeGrouping=\"day\"/></filters>"),
+            Number(46024, "yyyy-mm-dd"), Number(5), Text("Apple"), Empty, Number(7));
+
+        Assert.Equal(expected, VisibleRows(sheet));
+        Assert.Equal(expected, VisibleRows(Workbook.LoadFromStream(Save(sheet.Workbook)).Sheets[0]));
+    }
+
+    [Fact]
+    public void Load_FilterOfARichValueField_IsIgnored()
+    {
+        var sheet = Load(RichFilter("<filters><filter key=\"When\" val=\"5\"/></filters>"), Number(5), Text("Apple"));
+
+        Assert.Empty(sheet.Filters);
+        Assert.Equal([1, 2], VisibleRows(sheet));
+    }
+
     [Fact]
     public void Save_KeepsTheFilterListOfTheFile()
     {
@@ -279,5 +306,54 @@ public class XlsxFilterListTests
 
         AssertVisibleRowsBeforeAndAfterSave([2], Filter(new DateTime(2026, 1, 2)));
         AssertVisibleRowsBeforeAndAfterSave([1, 2], Filter(46024d));
+    }
+
+    [Fact]
+    public void NotEmptyFilter_HidesFormulasThatReturnEmptyText()
+    {
+        var workbook = CreateWorkbook(Number(1), Empty, Formula("=\"\""), Text("a"));
+        workbook.Sheets[0].AddFilter(new SheetFilter(new NotEqualToCriterion { Column = 0 }, RangeRef.Parse("A1:A5")));
+
+        AssertVisibleRowsBeforeAndAfterSave([1, 4], workbook);
+    }
+
+    [Fact]
+    public void NotEmptyFilter_IsSavedAsInExcel()
+    {
+        var workbook = CreateWorkbook(Number(1), Empty);
+        workbook.Sheets[0].AddFilter(new SheetFilter(new NotEqualToCriterion { Column = 0 }, RangeRef.Parse("A1:A3")));
+
+        var saved = ReadSheet(workbook).Descendants(Ns + "customFilter").Single();
+        var loaded = Workbook.LoadFromStream(Save(workbook)).Sheets[0].Filters.Single();
+
+        Assert.Equal(" ", saved.Attribute("val")!.Value);
+        Assert.Null(Assert.IsType<NotEqualToCriterion>(loaded.Criterion).Value);
+    }
+
+    public static TheoryData<FilterCriterion, int[]> NumberFilters => new()
+    {
+        { new InListCriterion { Column = 0, Values = [1.5] }, [1] },
+        { new EqualToCriterion { Column = 0, Value = 1.5 }, [1] },
+        { new GreaterThanCriterion { Column = 0, Value = 1.5 }, [2] }
+    };
+
+    [Theory]
+    [MemberData(nameof(NumberFilters))]
+    public void Save_KeepsFilterNumbers_InACultureWithADecimalComma(FilterCriterion criterion, int[] rows)
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            var workbook = CreateWorkbook(Number(1.5), Number(15), Number(1));
+            workbook.Sheets[0].AddFilter(new SheetFilter(criterion, RangeRef.Parse("A1:A4")));
+
+            AssertVisibleRowsBeforeAndAfterSave(rows, workbook);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
     }
 }

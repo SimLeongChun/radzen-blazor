@@ -602,6 +602,14 @@ namespace Radzen.Blazor
 
             valueStr = NormalizeDigits(valueStr);
 
+            var negativeSign = Culture.NumberFormat.NegativeSign;
+            var hasNegativeSign = !string.IsNullOrEmpty(negativeSign);
+
+            if (hasNegativeSign)
+            {
+                valueStr = valueStr.Replace(negativeSign, "-", StringComparison.Ordinal);
+            }
+
             if (!string.IsNullOrEmpty(Format))
             {
                 valueStr = valueStr.Replace(Culture.NumberFormat.CurrencySymbol, "", StringComparison.Ordinal);
@@ -618,7 +626,10 @@ namespace Radzen.Blazor
                 }
             }
 
-            return new string(valueStr.Where(c => char.IsDigit(c) || char.IsPunctuation(c)).ToArray()).Replace("%", "", StringComparison.Ordinal);
+            var result = new string(valueStr.Where(c => char.IsDigit(c) || char.IsPunctuation(c)).ToArray())
+                .Replace("%", "", StringComparison.Ordinal);
+
+            return hasNegativeSign ? result.Replace("-", negativeSign, StringComparison.Ordinal) : result;
         }
 
         private static readonly char[] customFormatActiveChars = { '#', '0', '.', ',', '%', '‰', 'E', 'e', '+', '-', ';' };
