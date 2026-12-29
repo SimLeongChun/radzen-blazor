@@ -257,13 +257,15 @@ public class XlsxFilterListTests
     }
 
     [Fact]
-    public void ApplyValueFilter_NumberOfADateCell_StaysExactAfterSave()
+    public void ApplyValueFilter_NumberOfADateCell_ShowsThatSecondAfterSave()
     {
         const double half = 46024.5;
-        var workbook = CreateWorkbook(Number(half, "h:mm:ss"), Number(half + 0.5 / 86400, "h:mm:ss"));
+        var workbook = CreateWorkbook(Number(half, "h:mm:ss"), Number(half + 0.5 / 86400, "h:mm:ss"), Number(half + 1d / 86400, "h:mm:ss"));
         workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [half]);
 
-        AssertVisibleRowsBeforeAndAfterSave([1], workbook);
+        Assert.Single(ReadSheet(workbook).Descendants(Ns + "filters").Elements(), item => item.Name == Ns + "dateGroupItem");
+        Assert.Equal([1], VisibleRows(workbook.Sheets[0]));
+        Assert.Equal([1, 2], VisibleRows(Workbook.LoadFromStream(Save(workbook)).Sheets[0]));
     }
 
     [Fact]
@@ -308,6 +310,57 @@ public class XlsxFilterListTests
         AssertVisibleRowsBeforeAndAfterSave([1, 2], Filter(46024d));
     }
 
+    [Theory]
+    [InlineData("<customFilters><customFilter val=\"*a\"/><customFilter val=\"*b*\"/></customFilters>", new[] { 4, 6 })]
+    [InlineData("<customFilters and=\"1\"><customFilter operator=\"notEqual\" val=\"*a*\"/><customFilter operator=\"notEqual\" val=\"b*\"/></customFilters>", new[] { 1, 2, 3, 5 })]
+    public void Load_TextFilter_ShowsTheSameRowsAsExcel(string filters, int[] rows)
+    {
+        var sheet = Load(filters, Number(1), Empty, Formula("=\"\""), Text("a"), Text(" "), Text("b"));
+
+        Assert.Equal(rows, VisibleRows(sheet));
+    }
+
+    [Fact]
+    public void Load_EqualFilter_KeepsATildeThatEscapesNothing()
+    {
+        var sheet = Load("<customFilters><customFilter operator=\"equal\" val=\"a~b\"/></customFilters>", Text("a~b"), Text("ab"));
+
+        Assert.Equal([1], VisibleRows(sheet));
+    }
+
+    public static TheoryData<FilterCriterion, string, string> TextFilters => new()
+    {
+        { new StartsWithCriterion { Column = 0, Value = "a" }, "equal", "a*" },
+        { new DoesNotEndWithCriterion { Column = 0, Value = "a" }, "notEqual", "*a" },
+        { new ContainsCriterion { Column = 0, Value = "~*" }, "equal", "*~~~**" },
+        { new EqualToCriterion { Column = 0, Value = "a*" }, "equal", "a~*" },
+        { new NotEqualToCriterion { Column = 0, Value = "a~*" }, "notEqual", "a~~~*" }
+    };
+
+    [Theory]
+    [MemberData(nameof(TextFilters))]
+    public void Save_TextFilter_UsesWildcards(FilterCriterion criterion, string operatorName, string value)
+    {
+        var workbook = CreateWorkbook(Text("a"));
+        workbook.Sheets[0].AddFilter(new SheetFilter(criterion, RangeRef.Parse("A1:A2")));
+
+        var saved = ReadSheet(workbook).Descendants(Ns + "customFilter").Single();
+        var loaded = Workbook.LoadFromStream(Save(workbook)).Sheets[0].Filters.Single();
+
+        Assert.Equal((operatorName, value), (saved.Attribute("operator")!.Value, saved.Attribute("val")!.Value));
+        Assert.Equivalent(criterion, loaded.Criterion);
+        Assert.IsType(criterion.GetType(), loaded.Criterion);
+    }
+
+    [Fact]
+    public void EmptyFilter_ShowsFormulasThatReturnEmptyText()
+    {
+        var workbook = CreateWorkbook(Number(1), Empty, Formula("=\"\""), Text("a"));
+        workbook.Sheets[0].AddFilter(new SheetFilter(new IsNullCriterion { Column = 0 }, RangeRef.Parse("A1:A5")));
+
+        AssertVisibleRowsBeforeAndAfterSave([2, 3], workbook);
+    }
+
     [Fact]
     public void NotEmptyFilter_HidesFormulasThatReturnEmptyText()
     {
@@ -328,6 +381,24 @@ public class XlsxFilterListTests
 
         Assert.Equal(" ", saved.Attribute("val")!.Value);
         Assert.Null(Assert.IsType<NotEqualToCriterion>(loaded.Criterion).Value);
+    }
+
+    public static TheoryData<FilterCriterion, int[]> DateAndBooleanFilters => new()
+    {
+        { new GreaterThanCriterion { Column = 0, Value = new DateTime(2026, 1, 2) }, [2] },
+        { new EqualToCriterion { Column = 0, Value = true }, [3] },
+        { new NotEqualToCriterion { Column = 0, Value = true }, [1, 2, 4] },
+        { new InListCriterion { Column = 0, Values = [true] }, [3] }
+    };
+
+    [Theory]
+    [MemberData(nameof(DateAndBooleanFilters))]
+    public void Save_KeepsDatesAndBooleansInFilters(FilterCriterion criterion, int[] rows)
+    {
+        var workbook = CreateWorkbook(cell => cell.Value = new DateTime(2026, 1, 2), cell => cell.Value = new DateTime(2026, 1, 3), cell => cell.Value = true, cell => cell.Value = false);
+        workbook.Sheets[0].AddFilter(new SheetFilter(criterion, RangeRef.Parse("A1:A5")));
+
+        AssertVisibleRowsBeforeAndAfterSave(rows, workbook);
     }
 
     public static TheoryData<FilterCriterion, int[]> NumberFilters => new()
@@ -355,5 +426,150 @@ public class XlsxFilterListTests
         {
             CultureInfo.CurrentCulture = culture;
         }
+    }
+
+    [Theory]
+    [InlineData("1", new[] { 2, 3 })]
+    [InlineData("1.00", new[] { 4, 6 })]
+    [InlineData("001", new[] { 1, 5 })]
+    [InlineData("$1.00", new[] { 7, 8 })]
+    [InlineData("1.0", new[] { 9, 10 })]
+    [InlineData("Apple", new[] { 11, 12 })]
+    public void Load_TextFilter_ShowsTheCellsThatDisplayTheText(string text, int[] expected)
+    {
+        var sheet = Load($"<filters><filter val=\"{text}\"/></filters>",
+            Text("001"), Text("1"), Number(1), Number(1, "0.00"), Number(1, "000"), Text("1.00"),
+            Number(1, "$#,##0.00"), Text("$1.00"), Number(1.01, "0.0"), Number(0.99, "0.0"), Text("Apple"), Text("APPLE"));
+
+        AssertVisibleRowsBeforeAndAfterSave(expected, sheet.Workbook);
+    }
+
+    [Theory]
+    [InlineData("en-US", "$1,234.50")]
+    [InlineData("de-DE", "$1.234,50")]
+    public void Save_WritesNumbersAsTheCellsDisplayThem(string culture, string displayed)
+    {
+        foreach (var value in new object[] { 1234.5, displayed })
+        {
+            var workbook = CreateWorkbook(Number(1234.5, "$#,##0.00"), Number(2, "$#,##0.00"));
+            workbook.Culture = CultureInfo.GetCultureInfo(culture);
+            workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [value, 3]);
+
+            Assert.Equal(["$1,234.50", "3"], ReadSheet(workbook).Descendants(Ns + "filter").Select(filter => filter.Attribute("val")!.Value));
+            AssertVisibleRowsBeforeAndAfterSave([1], workbook);
+        }
+    }
+
+    [Theory]
+    [InlineData("mm/dd/yyyy")]
+    [InlineData("\"y")]
+    public void Load_TextFilter_ShowsANumberThatIsTooLargeForItsDateFormat(string format)
+    {
+        var sheet = Load("<filters><filter val=\"#######\"/></filters>", Number(1e10, format), Text("a"));
+
+        AssertVisibleRowsBeforeAndAfterSave([1], sheet.Workbook);
+    }
+
+    [Fact]
+    public void Save_KeepsTheRowsOfTextThatDiffersByCulture()
+    {
+        var workbook = CreateWorkbook(Number(1.234, "#,##0.###"), Number(1234, "#,##0.###"), Number(1.5, "@"));
+        workbook.Culture = CultureInfo.GetCultureInfo("de-DE");
+
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, ["1,234"]);
+        AssertVisibleRowsBeforeAndAfterSave([1], workbook);
+
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, ["1,5"]);
+        AssertVisibleRowsBeforeAndAfterSave([3], workbook);
+    }
+
+    [Fact]
+    public void Save_KeepsTheRowsOfNumbersThatTheFormatHides()
+    {
+        var workbook = CreateWorkbook(Number(0, "0;-0;;@"), Number(5, "0;-0;;@"));
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [0]);
+
+        AssertVisibleRowsBeforeAndAfterSave([1], workbook);
+    }
+
+    [Fact]
+    public void Save_WritesTheItemsOfAllRowsInTheAutoFilterRange()
+    {
+        var workbook = CreateWorkbook(Number(1, "$0.00"), Number(2, "$0.00"), Number(3, "$0.00"));
+        workbook.Sheets[0].AddFilter(new SheetFilter(new InListCriterion { Column = 0, Values = [1, 3] }, RangeRef.Parse("A1:A3")));
+
+        AssertVisibleRowsBeforeAndAfterSave([1, 3], workbook);
+    }
+
+    [Fact]
+    public void ApplyValueFilter_NumberOfADateBefore1900_ShowsThatDate()
+    {
+        var date = new DateTime(1850, 5, 5);
+        var workbook = CreateWorkbook(cell => { cell.Value = date; cell.Format.NumberFormat = "yyyy"; }, Number(2, "yyyy"));
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [date.ToNumber()]);
+
+        AssertVisibleRowsBeforeAndAfterSave([1], workbook);
+    }
+
+    [Fact]
+    public void Save_WritesNumbersWithoutAFormatAsExcelDisplaysThem()
+    {
+        var workbook = CreateWorkbook(Number(1d / 3), Number(1d / 3, "@"), Number(1234567890123), Number(0.5));
+        workbook.Culture = CultureInfo.InvariantCulture;
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [1d / 3, "1.23457E+12"]);
+
+        Assert.Equal(["0.333333333", "1.23457E+12"], ReadSheet(workbook).Descendants(Ns + "filter").Select(filter => filter.Attribute("val")!.Value));
+        AssertVisibleRowsBeforeAndAfterSave([1, 2, 3], workbook);
+    }
+
+    [Fact]
+    public void ApplyValueFilter_Text_UsesTheFormatSectionOfTheNumber()
+    {
+        var workbook = CreateWorkbook(Number(3000000, "0.00;yyyy"), Number(5, "0.00;yyyy"), Number(1, "0.00;yyyy"));
+        workbook.Culture = CultureInfo.InvariantCulture;
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, ["3000000.00", 5]);
+
+        Assert.Equal(["3000000.00", "5.00"], ReadSheet(workbook).Descendants(Ns + "filter").Select(filter => filter.Attribute("val")!.Value));
+        AssertVisibleRowsBeforeAndAfterSave([1, 2], workbook);
+    }
+
+    [Fact]
+    public void ApplyValueFilter_Text_ShowsTheDatesThatDisplayIt()
+    {
+        var workbook = CreateWorkbook(Number(46024, "yyyy"), Number(46024, "mm/dd/yyyy"), Text("2026"));
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, ["2026"]);
+
+        AssertVisibleRowsBeforeAndAfterSave([1, 3], workbook);
+    }
+
+    [Theory]
+    [InlineData(null, "01/02/2026 00:00:00")]
+    [InlineData("@", 46024)]
+    [InlineData("@", "01/02/2026 00:00:00")]
+    [InlineData(";;;", 46024)]
+    public void Save_KeepsTheRowsOfADateCellWithoutADateFormat(string? format, object value)
+    {
+        var workbook = CreateWorkbook(
+            cell => { cell.Value = new DateTime(2026, 1, 2); cell.Format.NumberFormat = format; },
+            cell => { cell.Value = new DateTime(2026, 1, 3); cell.Format.NumberFormat = format; });
+        workbook.Culture = CultureInfo.InvariantCulture;
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [value]);
+
+        AssertVisibleRowsBeforeAndAfterSave([1], workbook);
+    }
+
+    [Theory]
+    [InlineData("$1.00")]
+    [InlineData(" $1.00 ")]
+    [InlineData(1)]
+    public void ApplyValueFilter_IgnoresLeadingAndTrailingSpaces(object value)
+    {
+        const string accounting = "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)";
+        var workbook = CreateWorkbook(Number(1, accounting), Number(1, "$0.00"), Number(2, accounting), Text("\u00A0$1.00"));
+        workbook.Culture = CultureInfo.InvariantCulture;
+        workbook.Sheets[0].AutoFilter.ApplyValueFilter(0, [value]);
+
+        Assert.Equal("$1.00", Assert.Single(ReadSheet(workbook).Descendants(Ns + "filter")).Attribute("val")!.Value);
+        AssertVisibleRowsBeforeAndAfterSave([1, 2], workbook);
     }
 }

@@ -174,7 +174,7 @@ internal class FormulaLexer(string expression, bool strict = true)
     private static bool CanBeColumnOrRow(FormulaToken token) =>
         token.Type is FormulaTokenType.Identifier or FormulaTokenType.NumericLiteral or FormulaTokenType.Unknown;
 
-    private static string GetText(string expression, FormulaToken token)
+    internal static string GetText(string expression, FormulaToken token)
     {
         var start = token.Start;
         foreach (var trivia in token.LeadingTrivia)
@@ -487,7 +487,7 @@ internal class FormulaLexer(string expression, bool strict = true)
                 Advance(1);
                 return new FormulaToken(FormulaTokenType.Colon, ":");
             case >= '0' and <= '9':
-                return ScanNumericLiteral();
+                return ScanNumber();
             case '_':
             case (>= 'a' and <= 'z') or (>= 'A' and <= 'Z'):
                 return ScanIdentifier();
@@ -530,9 +530,9 @@ internal class FormulaLexer(string expression, bool strict = true)
                     }
                     // In non-strict mode, return the unclosed string as is
                     return new FormulaToken(FormulaTokenType.StringLiteral, buffer.ToString());
-                case '\\':
-                    Advance(1);
-                    buffer.Append(ScanEscapeSequence());
+                case '"' when Peek(1) == '"':
+                    buffer.Append(ch);
+                    Advance(2);
                     break;
                 case '"':
                     Advance(1);
@@ -543,95 +543,6 @@ internal class FormulaLexer(string expression, bool strict = true)
                     break;
             }
         }
-    }
-
-    private char ScanEscapeSequence()
-    {
-        var ch = Peek();
-
-        Advance(1);
-
-        switch (ch)
-        {
-            case '\'':
-            case '"':
-            case '\\':
-                break;
-            case '0':
-                ch = '\u0000';
-                break;
-            case 'a':
-                ch = '\u0007';
-                break;
-            case 'b':
-                ch = '\u0008';
-                break;
-            case 'f':
-                ch = '\u000c';
-                break;
-            case 'n':
-                ch = '\u000a';
-                break;
-            case 'r':
-                ch = '\u000d';
-                break;
-            case 't':
-                ch = '\u0009';
-                break;
-            case 'v':
-                ch = '\u000b';
-                break;
-            case 'u':
-            case 'U':
-            case 'x':
-                ch = ScanUnicodeEscapeSequence(ch);
-                break;
-            default:
-                throw new InvalidOperationException($"Invalid escape sequence '\\{ch}' at position {position}.");
-        }
-
-        return ch;
-    }
-
-    private char ScanUnicodeEscapeSequence(char ch)
-    {
-        var value = 0;
-
-        var count = ch == 'U' ? 8 : 4;
-
-        for (var i = 0; i < count; i++)
-        {
-            var digit = Peek();
-
-            int digitValue;
-
-            if (digit >= '0' && digit <= '9')
-            {
-                digitValue = digit - '0';
-            }
-            else if (digit >= 'a' && digit <= 'f')
-            {
-                digitValue = digit - 'a' + 10;
-            }
-            else if (digit >= 'A' && digit <= 'F')
-            {
-                digitValue = digit - 'A' + 10;
-            }
-            else if (ch != 'x')
-            {
-                throw new InvalidOperationException($"Invalid unicode escape sequence at position {position}.");
-            }
-            else
-            {
-                break;
-            }
-
-            value = (value << 4) + digitValue;
-
-            Advance(1);
-        }
-
-        return (char)value;
     }
 
     private const string RefLiteral = "#REF!";
@@ -662,6 +573,20 @@ internal class FormulaLexer(string expression, bool strict = true)
         var unknown = new FormulaToken(FormulaTokenType.Unknown, Peek().ToString());
         Advance(1);
         return unknown;
+    }
+
+    private FormulaToken ScanNumber()
+    {
+        var start = position;
+
+        try
+        {
+            return ScanNumericLiteral();
+        }
+        catch (InvalidOperationException) when (!strict)
+        {
+            return new FormulaToken(FormulaTokenType.Unknown, expression[start..position]);
+        }
     }
 
     private FormulaToken ScanNumericLiteral()
@@ -962,36 +887,6 @@ internal class FormulaLexer(string expression, bool strict = true)
 
             switch (Peek())
             {
-                case '\0':
-                case ' ':
-                case '\r':
-                case '\n':
-                case '\t':
-                case '%':
-                case '&':
-                case '(':
-                case ')':
-                case '*':
-                case '+':
-                case ',':
-                case '-':
-                case '.':
-                case '/':
-                case ':':
-                case ';':
-                case '<':
-                case '=':
-                case '>':
-                case '?':
-                case ']':
-                case '^':
-                case '{':
-                case '|':
-                case '}':
-                case '~':
-                case '"':
-                case '\'':
-                    return CreateIdentifierToken(expression[startOffset..position], hasLetters, hasNumbers);
                 case >= '0' and <= '9':
                     hasNumbers = true;
                     if (position == startOffset)
@@ -1032,7 +927,7 @@ internal class FormulaLexer(string expression, bool strict = true)
                         continue;
                     }
 
-                    throw new InvalidOperationException($"Unexpected character '{Peek()}' at position {position}.");
+                    return CreateIdentifierToken(expression[startOffset..position], hasLetters, hasNumbers);
             }
         }
     }

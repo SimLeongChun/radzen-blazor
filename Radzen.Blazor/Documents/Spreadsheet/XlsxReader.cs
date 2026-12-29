@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -2340,8 +2341,9 @@ static class XlsxReader
             }
             else if (type == DataValidationType.List && formula1 is not null)
             {
-                var parts = formula1.Split(',');
-                formula1 = string.Join(",", parts.Select(p => p.Trim().Trim('"')));
+                formula1 = Regex.Match(formula1, @"^\s*""(?<text>(?:[^""]|"""")*)""\s*\z") is { Success: true } match
+                    ? match.Groups["text"].Value.Replace("\"\"", "\"", StringComparison.Ordinal)
+                    : string.Join(",", formula1.Split(',').Select(p => Regex.Replace(p.Trim(), @"^""(.*)""\z", "$1", RegexOptions.Singleline)));
             }
 
             var rule = new DataValidationRule
@@ -2424,7 +2426,7 @@ static class XlsxReader
                 values.Add(null);
             }
 
-            return new InListCriterion { Column = columnIndex, Values = [.. values], DateGroups = dateGroups };
+            return new InListCriterion { Column = columnIndex, Values = [.. values], DateGroups = dateGroups, TextCulture = CultureInfo.InvariantCulture };
         }
 
         throw new NotSupportedException($"Filter element type {element.Name.LocalName} is not supported for deserialization.");
@@ -2457,8 +2459,24 @@ static class XlsxReader
 
     private static FilterCriterion DeserializeCustomFilter(XElement element, int columnIndex)
     {
-        var operatorName = element.Attribute("operator")?.Value ?? "";
+        var operatorName = element.Attribute("operator")?.Value ?? "equal";
         var value = element.Attribute("val")?.Value ?? "";
+
+        if (operatorName is "equal" or "notEqual"
+            && Regex.Match(value, @"^(?<start>\*?)(?<text>(?:~.|[^~*?])*)(?<end>\*?)\z", RegexOptions.Singleline) is { Success: true } match)
+        {
+            value = Wildcard.Unescape(match.Groups["text"].Value);
+            operatorName = (operatorName, match.Groups["start"].Value, match.Groups["end"].Value) switch
+            {
+                ("equal", "*", "*") => "contains",
+                ("notEqual", "*", "*") => "notContains",
+                ("equal", "*", _) => "endsWith",
+                ("notEqual", "*", _) => "notEndsWith",
+                ("equal", _, "*") => "beginsWith",
+                ("notEqual", _, "*") => "notBeginsWith",
+                _ => operatorName
+            };
+        }
 
         return operatorName switch
         {

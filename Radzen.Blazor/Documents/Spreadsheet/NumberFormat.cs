@@ -15,6 +15,9 @@ namespace Radzen.Documents.Spreadsheet;
 /// </summary>
 public static class NumberFormat
 {
+    internal const string InvalidDateText = "#######";
+    internal const double FirstSerialAfterMaxDate = 2958466;
+    private const double MinDateSerial = -693595;
 
     /// <summary>
     /// Applies a format code to a value and returns the formatted string.
@@ -53,7 +56,7 @@ public static class NumberFormat
 
         if (formatCode == "@")
         {
-            return (value.ToString(), null);
+            return (Cell.FormatGeneralText(value, culture), null);
         }
 
         if (type == CellDataType.String && value is string s)
@@ -84,7 +87,9 @@ public static class NumberFormat
 
         if (section.IsDate)
         {
-            text = FormatDate(section, value, type, number, culture);
+            text = value is DateTime || number is >= MinDateSerial and < FirstSerialAfterMaxDate
+                ? FormatDate(section, value, type, number, culture)
+                : InvalidDateText;
         }
         else
         {
@@ -155,6 +160,25 @@ public static class NumberFormat
         }
 
         return result;
+    }
+
+    internal static string FormatGeneral(double value, CultureInfo culture)
+    {
+        var number = Math.Abs(value);
+
+        if (number is 0 or (>= 1e-10 and < 1e11))
+        {
+            var exact = decimal.Parse(number.ToString(SignificantDigitsFormat, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+            var integerDigits = number < 10 ? 1 : (int)Math.Log10(number) + 1;
+            var rounded = Math.Round(exact, Math.Max(0, 10 - integerDigits), MidpointRounding.AwayFromZero);
+
+            if (rounded < 100_000_000_000 && (number >= 0.0001 || rounded == exact))
+            {
+                return (value < 0 ? -rounded : rounded).ToString("0.#########", culture);
+            }
+        }
+
+        return value.ToString(number is >= 1e100 or < 1e-99 ? "0.####E+00" : "0.#####E+00", culture);
     }
 
     internal static bool IsGeneral([NotNullWhen(false)] string? formatCode) =>
@@ -325,6 +349,9 @@ public static class NumberFormat
 
         return double.TryParse(value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out number);
     }
+
+    internal static bool DisplaysDate(string? formatCode, double number) =>
+        !IsGeneral(formatCode) && SelectSection(NumberFormatParser.Parse(formatCode), number).Section is { IsDate: true };
 
     private static (FormatSection? Section, bool ShowNegativeSign) SelectSection(ParsedFormat parsed, double value)
     {
@@ -659,7 +686,8 @@ public static class NumberFormat
         return StringBuilderCache.GetStringAndRelease(sb);
     }
 
-    private const string SignificantDigitsFormat = "E14";
+    internal const int SignificantDigits = 15;
+    internal const string SignificantDigitsFormat = "E14";
     private const int ExponentIndex = 16;
     private const int MaxDecimalDigits = 28;
 
@@ -686,7 +714,7 @@ public static class NumberFormat
             .ToString(format, CultureInfo.InvariantCulture);
     }
 
-    private static int GetExponent(string text) =>
+    internal static int GetExponent(string text) =>
         int.Parse(text.AsSpan(ExponentIndex + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
 
     private static string FormatScientific(FormatSection section, double value, bool showNegativeSign, CultureInfo culture)

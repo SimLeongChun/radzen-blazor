@@ -2,6 +2,8 @@ namespace Radzen.Documents.Spreadsheet;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 
 #nullable enable
 
@@ -350,6 +352,9 @@ public abstract class FilterCriterionLeaf : FilterCriterion
     /// <returns></returns>
     protected static bool TryCoerce(object? value, out double result)
         => NumericCoercion.TryCoerceToDouble(value, out result);
+
+    private protected static bool IsSameValue(object? value, object? criterion)
+        => Equals(value, criterion) || (value is bool flag && bool.TryParse(criterion as string, out var parsed) && flag == parsed);
 }
 
 /// <summary>
@@ -405,7 +410,7 @@ public class EqualToCriterion : FilterCriterionLeaf
             return false;
         }
 
-        if (Equals(value, Value))
+        if (IsSameValue(value, Value))
         {
             return true;
         }
@@ -513,7 +518,7 @@ public class NotEqualToCriterion : FilterCriterionLeaf
             return false;
         }
 
-        if (Equals(value, Value))
+        if (IsSameValue(value, Value))
         {
             return false;
         }
@@ -624,6 +629,7 @@ public class InListCriterion : FilterCriterionLeaf
 {
     /// <summary>
     /// Gets or sets the list of values that this filter criterion checks against.
+    /// Text matches the text that a cell displays and ignores case and leading and trailing spaces, as in Excel. Numbers match the value of the cell.
     /// A <c>null</c> item matches the values that Excel lists as (Blanks): no value, empty text and text with only spaces.
     /// A <see cref="DateTime"/> item matches only dates in the same second (see <see cref="FilterDateGroup.Contains(DateTime)"/>), not numbers with the same serial number.
     /// </summary>
@@ -634,6 +640,13 @@ public class InListCriterion : FilterCriterionLeaf
     /// A date matches if it is in one of the periods, or if it matches one of the <see cref="Values"/>.
     /// </summary>
     public IReadOnlyList<FilterDateGroup> DateGroups { get; init; } = [];
+
+    internal static readonly IEqualityComparer<object?> IgnoreCase = EqualityComparer<object?>.Create(
+        StringComparer.OrdinalIgnoreCase.Equals, value => StringComparer.OrdinalIgnoreCase.GetHashCode(value!));
+
+    internal CultureInfo? TextCulture { get; init; }
+
+    internal static string? TrimSpaces(string? text) => text?.Trim(' ') is { Length: > 0 } trimmed ? trimmed : text;
 
     internal static bool IsBlank(object? value) => value is null || (value is string text && !text.AsSpan().ContainsAnyExcept(' '));
 
@@ -652,24 +665,26 @@ public class InListCriterion : FilterCriterionLeaf
             return Matches(null);
         }
 
+        var filter = GetLookup();
+
         var value = cell.GetFilterValue();
+        var matchesValue = value is FilterDateGroup date
+            ? filter.MatchesDate(date) || filter.MatchesValue(cell.Value)
+            : filter.MatchesValue(value);
 
-        if (value is FilterDateGroup date)
-        {
-            return GetLookup().MatchesDate(date) || Matches(cell.Value);
-        }
-
-        return Matches(value);
+        return matchesValue || filter.MatchesText(cell, TextCulture ?? sheet.Culture);
     }
 
     /// <inheritdoc/>
-    public override bool Matches(object? value) => GetLookup().Matches(value);
+    public override bool Matches(object? value) =>
+        GetLookup().MatchesValue(value) || GetLookup().MatchesText(Cell.FormatGeneralText(value, CultureInfo.InvariantCulture));
 
     private Lookup GetLookup() => lookup ??= new Lookup(this);
 
     private sealed class Lookup
     {
-        private readonly HashSet<object?> values;
+        private readonly HashSet<object?> values = [];
+        private readonly HashSet<string> texts = new(StringComparer.OrdinalIgnoreCase);
         private readonly bool hasBlank;
         private readonly HashSet<double> numbers = [];
         private readonly HashSet<FilterDateGroup> dates;
@@ -677,12 +692,19 @@ public class InListCriterion : FilterCriterionLeaf
 
         public Lookup(InListCriterion criterion)
         {
-            values = [.. criterion.Values];
-            hasBlank = values.Contains(null);
+            hasBlank = criterion.Values.Contains(null);
             dates = [.. criterion.DateGroups];
 
             foreach (var value in criterion.Values)
             {
+                if (value is string text)
+                {
+                    texts.Add(TrimSpaces(text)!);
+                    continue;
+                }
+
+                values.Add(value);
+
                 if (value is DateTime date)
                 {
                     dates.Add(FilterDateGroup.FromDate(date));
@@ -699,7 +721,11 @@ public class InListCriterion : FilterCriterionLeaf
             }
         }
 
-        public bool Matches(object? value) =>
+        public bool MatchesText(string? text) => text is not null && texts.Contains(TrimSpaces(text)!);
+
+        public bool MatchesText(Cell cell, CultureInfo culture) => texts.Count > 0 && MatchesText(cell.GetFilterText(culture));
+
+        public bool MatchesValue(object? value) =>
             (hasBlank && IsBlank(value)) ||
             values.Contains(value) ||
             (numbers.Count > 0 && TryCoerce(value, out var number) && numbers.Contains(number)) ||
@@ -728,14 +754,14 @@ public class InListCriterion : FilterCriterionLeaf
 }
 
 /// <summary>
-/// Represents a filter criterion that matches only if the value is null.
+/// Represents a filter criterion that matches only blank values: null, empty text and text with only spaces.
 /// </summary>
 public class IsNullCriterion : FilterCriterionLeaf
 {
     /// <inheritdoc/>
     public override bool Matches(object? value)
     {
-        return value is null;
+        return InListCriterion.IsBlank(value);
     }
 
     /// <inheritdoc/>
@@ -759,12 +785,12 @@ public abstract class StringFilterCriterion : FilterCriterionLeaf
     /// <inheritdoc/>
     public override bool Matches(object? value)
     {
-        if (value is null || Value is null)
+        if (Value is null)
         {
             return false;
         }
 
-        return Matches(value!.ToString()!, Value.ToString()!);
+        return Matches(value?.ToString() ?? "", Value.ToString()!);
     }
 
     /// <summary>

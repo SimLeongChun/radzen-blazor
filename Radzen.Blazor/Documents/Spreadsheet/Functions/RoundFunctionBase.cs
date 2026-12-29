@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Globalization;
 
 namespace Radzen.Documents.Spreadsheet;
 
@@ -12,7 +13,9 @@ abstract class RoundFunctionBase : FormulaFunction
         new("num_digits", ParameterType.Single, isRequired: true)
     ];
 
-    protected abstract double Round(double value);
+    private const int MaxDigits = 17;
+
+    protected abstract decimal Round(decimal value);
 
     protected virtual bool TryGetDefaultDigits(out int digits)
     {
@@ -68,24 +71,45 @@ abstract class RoundFunctionBase : FormulaFunction
             return CellData.FromError(CellError.Value);
         }
 
-        var n = number;
-        var d = (int)Math.Truncate(digits.Value);
+        var d = (int)Math.Clamp(Math.Truncate(digits.Value), -1000, 1000);
 
-        double result;
+        return CellData.FromNumber(RoundToDigits(number, d));
+    }
 
-        if (d >= 0)
+    private double RoundToDigits(double number, int digits)
+    {
+        if (number == 0 || !double.IsFinite(number))
         {
-            var factor = Math.Pow(10, d);
-            var rounded = Round(Math.Abs(n) * factor);
-            result = Math.Sign(n) * rounded / factor;
-        }
-        else
-        {
-            var factor = Math.Pow(10, -d);
-            var rounded = Round(Math.Abs(n) / factor);
-            result = Math.Sign(n) * rounded * factor;
+            return number;
         }
 
-        return CellData.FromNumber(result);
+        var value = Math.Abs(number);
+        var text = value.ToString(NumberFormat.SignificantDigitsFormat, CultureInfo.InvariantCulture);
+        var digitsToKeep = NumberFormat.GetExponent(text) + digits + 1;
+
+        if (digitsToKeep >= MaxDigits)
+        {
+            return number;
+        }
+
+        if (digitsToKeep > NumberFormat.SignificantDigits)
+        {
+            text = value.ToString("R", CultureInfo.InvariantCulture);
+        }
+
+        var scaled = digitsToKeep < 0 ? 0.01m : decimal.Parse(ShiftExponent(text, digits), NumberStyles.Float, CultureInfo.InvariantCulture);
+        var rounded = Round(scaled).ToString(CultureInfo.InvariantCulture);
+        var result = double.Parse(ShiftExponent(rounded, -digits), NumberStyles.Float, CultureInfo.InvariantCulture);
+
+        return number < 0 ? -result : result;
+    }
+
+    private static string ShiftExponent(string text, int shift)
+    {
+        var index = text.IndexOf('E', StringComparison.Ordinal);
+        var exponent = index < 0 ? 0 : int.Parse(text.AsSpan(index + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+        var mantissa = index < 0 ? text : text[..index];
+
+        return mantissa + "E" + (exponent + shift).ToString(CultureInfo.InvariantCulture);
     }
 }
