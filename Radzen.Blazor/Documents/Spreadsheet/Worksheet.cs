@@ -135,6 +135,23 @@ public partial class Worksheet
 
     internal event Action? AutofillPreviewChanged;
 
+    internal int? ColumnDropIndex
+    {
+        get => columnDropIndex;
+        set
+        {
+            if (columnDropIndex != value)
+            {
+                columnDropIndex = value;
+                ColumnDropIndexChanged?.Invoke();
+            }
+        }
+    }
+
+    private int? columnDropIndex;
+
+    internal event Action? ColumnDropIndexChanged;
+
     private SheetImage? selectedImage;
 
     /// <summary>
@@ -246,7 +263,7 @@ public partial class Worksheet
     /// <summary>
     /// Gets the registry of formula functions available in the sheet.
     /// </summary>
-    public FunctionStore FunctionRegistry { get; } = new();
+    public FunctionStore FunctionRegistry { get; internal set; } = new();
 
     /// <summary>
     /// Gets the defined names scoped to this sheet. The key is the name and the value is the reference or
@@ -298,7 +315,7 @@ public partial class Worksheet
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
 
-        if (Workbook.FindTable(name, this) is not null)
+        if (Workbook.FindTableByName(name, this) is not null)
         {
             throw new ArgumentException($"A table named '{name}' already exists in the workbook.", nameof(name));
         }
@@ -315,7 +332,7 @@ public partial class Worksheet
 
         var table = new Table(this, name, range, hasHeaders, totalsRowShown);
         tables.Add(table);
-        OnTablesChanged();
+        OnTablesChanged(table);
         return table;
     }
 
@@ -325,9 +342,16 @@ public partial class Worksheet
     public bool RemoveTable(Table table)
     {
         ArgumentNullException.ThrowIfNull(table);
-        var removed = tables.Remove(table);
-        OnTablesChanged();
-        return removed;
+
+        if (!tables.Contains(table))
+        {
+            return false;
+        }
+
+        Workbook.ReplaceTableReferences(table);
+        tables.Remove(table);
+        OnTablesChanged(table);
+        return true;
     }
 
     private void ShiftStructures(int index, int count, bool isRow)
@@ -350,12 +374,6 @@ public partial class Worksheet
         Validation.Shift(MapRange);
 
         var shift = new AxisShift(index, count, isRow);
-
-        foreach (var (owner, rule) in Workbook.GetValidationRules(this))
-        {
-            rule.Formula1 = Workbook.AdjustReference(rule.Formula1, owner, this, shift);
-            rule.Formula2 = Workbook.AdjustReference(rule.Formula2, owner, this, shift);
-        }
 
         void ShiftAnchor(CellAnchor? anchor)
         {
@@ -389,6 +407,29 @@ public partial class Worksheet
         {
             ShiftAnchor(chart.From);
             ShiftAnchor(chart.To);
+        }
+
+        AdjustRulesAndCharts(shift);
+    }
+
+    internal void MoveReferences(RangeRef source, CellRef destination)
+    {
+        var rows = destination.Row - source.Start.Row;
+        var columns = destination.Column - source.Start.Column;
+        var end = new CellRef(source.Rows == RowCount ? MaxRows - 1 : source.End.Row, source.Columns == ColumnCount ? MaxColumns - 1 : source.End.Column);
+        var move = new RangeMove(new RangeRef(source.Start, end), rows, columns);
+
+        AdjustRulesAndCharts(move);
+
+        Workbook.AdjustFormulas(this, move, Workbook.GetFormulasThatUse(this, source, source.Offset(rows, columns)));
+    }
+
+    private void AdjustRulesAndCharts(IReferenceShift shift)
+    {
+        foreach (var (owner, rule) in Workbook.GetValidationRules(this))
+        {
+            rule.Formula1 = Workbook.AdjustReference(rule.Formula1, owner, this, shift);
+            rule.Formula2 = Workbook.AdjustReference(rule.Formula2, owner, this, shift);
         }
 
         foreach (var sheet in Workbook.Sheets)
@@ -429,7 +470,12 @@ public partial class Worksheet
             return;
         }
 
-        var shifter = isRow ? null : new FilterColumnShifter(index, count);
+        int? MapColumn(int column) =>
+            count > 0 ? (column >= index ? column + count : column) :
+            column == index ? null :
+            column > index ? column + count : column;
+
+        var shifter = isRow ? null : new FilterColumnShifter(MapColumn);
 
         for (var i = filters.Count - 1; i >= 0; i--)
         {
@@ -458,24 +504,15 @@ public partial class Worksheet
         }
     }
 
-    private sealed class FilterColumnShifter(int index, int count) : FilterCriterionVisitorBase
+    private sealed class FilterColumnShifter(Func<int, int?> map) : FilterCriterionVisitorBase
     {
         public bool Removed { get; set; }
 
         private int Map(int column)
         {
-            if (count > 0)
-            {
-                return column >= index ? column + count : column;
-            }
-
-            if (column == index)
-            {
-                Removed = true;
-                return column;
-            }
-
-            return column > index ? column + count : column;
+            var mapped = map(column);
+            Removed |= mapped is null;
+            return mapped ?? column;
         }
 
         protected override void DefaultVisit(FilterCriterion criterion)
@@ -513,7 +550,7 @@ public partial class Worksheet
         }
 
         tables.Add(table);
-        OnTablesChanged();
+        OnTablesChanged(table);
     }
 
     private void ShiftTables(Func<Table, TableShift> shift)
@@ -524,12 +561,18 @@ public partial class Worksheet
         {
             var result = shift(tables[i]);
 
+            if (result == TableShift.None)
+            {
+                continue;
+            }
+
+            Workbook.OnTableChanged(tables[i]);
+            changed = true;
+
             if (result == TableShift.Removed)
             {
                 tables.RemoveAt(i);
             }
-
-            changed |= result != TableShift.None;
         }
 
         if (changed)
@@ -581,6 +624,12 @@ public partial class Worksheet
     /// changes and dependent cell views must refresh.
     /// </summary>
     public event Action? ChromeChanged;
+
+    internal void OnTablesChanged(Table table)
+    {
+        Workbook.OnTableChanged(table);
+        OnTablesChanged();
+    }
 
     internal void OnTablesChanged()
     {
@@ -892,6 +941,8 @@ public partial class Worksheet
     {
         var count = endIndex - startIndex + 1;
 
+        Workbook.RemoveTableColumnReferences(this, startIndex, endIndex);
+
         RemoveFormulaCells(cell => cell.Address.Column >= startIndex && cell.Address.Column <= endIndex);
 
         Cells.ShiftColumnsLeft(startIndex, count);
@@ -956,6 +1007,151 @@ public partial class Worksheet
         {
             Selection.NotifyContentChanged();
         }
+    }
+
+    /// <summary>
+    /// Moves a column to another position. The columns between the two positions shift by one and formulas follow their cells.
+    /// </summary>
+    /// <param name="fromIndex">The zero-based index of the column to move.</param>
+    /// <param name="toIndex">The zero-based index of the column after the move.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the move would split a table, an auto filter or merged cells.</exception>
+    public void MoveColumn(int fromIndex, int toIndex)
+    {
+        ValidateColumnIndex(fromIndex, nameof(fromIndex));
+        ValidateColumnIndex(toIndex, nameof(toIndex));
+
+        if (!CanMoveColumn(fromIndex, toIndex))
+        {
+            throw new InvalidOperationException("The column cannot be moved because this would split a table, an auto filter or merged cells.");
+        }
+
+        if (fromIndex != toIndex)
+        {
+            Batch(() => MoveColumnCore(new ColumnMove(fromIndex, toIndex)));
+        }
+    }
+
+    private IEnumerable<IAnchoredDrawing> Drawings => images.Concat<IAnchoredDrawing>(charts);
+
+    internal bool AllowsMovingColumns =>
+        !Protection.IsActionBlocked(SheetAction.InsertColumns) && !Protection.IsActionBlocked(SheetAction.DeleteColumns);
+
+    internal void ValidateColumnIndex(int index, string name)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index, name);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, ColumnCount, name);
+    }
+
+    internal bool CanMoveColumn(int fromIndex, int toIndex)
+    {
+        var move = new ColumnMove(fromIndex, toIndex);
+
+        return fromIndex == toIndex ||
+            !MergedCells.Ranges.Any(range => range.Columns > 1 && (range.Contains(new ColumnRef(fromIndex)) || move.Splits(range))) &&
+            !tables.Any(table => move.Splits(table.Range)) &&
+            (AutoFilter.Range is not { } autoFilterRange || !move.Splits(autoFilterRange));
+    }
+
+    internal void MoveColumnCore(ColumnMove move)
+    {
+        Cells.MoveColumn(move);
+        Columns.Move(move);
+        MergedCells.MoveColumn(move);
+
+        foreach (var table in tables)
+        {
+            table.MoveColumn(move);
+            Workbook.OnTableChanged(table);
+        }
+
+        if (AutoFilter.Range is { } autoFilterRange)
+        {
+            AutoFilter.Range = move.MapRange(autoFilterRange)[0];
+        }
+
+        var shifter = new FilterColumnShifter(column => move.Map(column));
+
+        foreach (var filter in filters)
+        {
+            filter.Range = move.MapRange(filter.Range)[0];
+            filter.Criterion.Accept(shifter);
+        }
+
+        ConditionalFormats.MoveColumn(move);
+        Validation.MoveColumn(move);
+
+        foreach (var drawing in Drawings)
+        {
+            var columns = new RangeRef(new CellRef(0, drawing.From.Column), new CellRef(0, Math.Max(drawing.From.Column, drawing.To?.Column ?? 0)));
+            var offset = move.MapRange(columns)[0].Start.Column - drawing.From.Column;
+
+            drawing.From.Column += offset;
+            drawing.To?.Column += offset;
+        }
+
+        if (images.Count > 0)
+        {
+            ImagesChanged?.Invoke();
+        }
+
+        AdjustRulesAndCharts(move);
+
+        Workbook.AdjustFormulas(this, move);
+
+        OnTablesChanged();
+
+        Selection.NotifyContentChanged();
+    }
+
+    internal Action CaptureRanges()
+    {
+        var restoreRows = Rows.Capture();
+        var restoreColumns = Columns.Capture();
+        var mergedRanges = MergedCells.Ranges.ToList();
+        var tableStates = tables.Select(table => (table, state: table.CaptureState())).ToList();
+        var autoFilterRange = AutoFilter.Range;
+        var filterRanges = filters.Select(filter => (filter, filter.Range)).ToList();
+        var restoreFormats = ConditionalFormats.Capture();
+        var restoreValidation = Validation.Capture();
+        var customTypes = Cells.GetCustomTypes();
+        var anchors = Drawings.Select(drawing => (drawing, from: drawing.From.Clone(), to: drawing.To?.Clone())).ToList();
+
+        return () =>
+        {
+            restoreRows();
+            restoreColumns();
+            MergedCells.Restore(mergedRanges);
+
+            foreach (var (table, state) in tableStates)
+            {
+                RestoreTable(table);
+                table.RestoreState(state);
+            }
+
+            AutoFilter.Range = autoFilterRange;
+
+            filters.Clear();
+
+            foreach (var (filter, range) in filterRanges)
+            {
+                filters.Add(filter);
+                filter.Range = range;
+            }
+
+            restoreFormats();
+            restoreValidation();
+            Cells.RestoreCustomTypes(customTypes);
+
+            foreach (var (drawing, from, to) in anchors)
+            {
+                drawing.From = from.Clone();
+                drawing.To = to?.Clone();
+            }
+
+            ImagesChanged?.Invoke();
+            ChartsChanged?.Invoke();
+            OnChromeChanged();
+        };
     }
 
     private void RemoveFormulaCells(Predicate<Cell> isRemoved)
@@ -1023,10 +1219,12 @@ public partial class Worksheet
     {
         var cells = new List<Cell>();
 
-        for (var sr = source.Start.Row; sr <= source.End.Row; sr++)
+        for (var row = 0; row < source.Rows; row++)
         {
-            for (var sc = source.Start.Column; sc <= source.End.Column; sc++)
+            for (var column = 0; column < source.Columns; column++)
             {
+                var sr = rowDelta > 0 ? source.End.Row - row : source.Start.Row + row;
+                var sc = colDelta > 0 ? source.End.Column - column : source.Start.Column + column;
                 var dr = sr + rowDelta;
                 var dc = sc + colDelta;
 

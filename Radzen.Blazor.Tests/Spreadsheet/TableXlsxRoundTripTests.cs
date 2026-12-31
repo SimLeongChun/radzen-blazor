@@ -189,4 +189,119 @@ public class TableXlsxRoundTripTests
         Assert.Contains(loaded.Tables, t => t.Name == "Sales");
         Assert.Contains(loaded.Tables, t => t.Name == "Inventory");
     }
+
+    public static TheoryData<object?, object?, string, string> Headers => new()
+    {
+        { 2024d, 2024d, "2024", "20242" },
+        { null, "Qty", "Column1", "Qty" },
+        { "Qty", "qty", "Qty", "qty2" },
+        { true, "Qty", "True", "Qty" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Headers))]
+    public void Save_WritesHeadersAsUniqueText_WithoutChangingTheWorkbook(object? first, object? second, string expectedFirst, string expectedSecond)
+    {
+        var wb = new Workbook();
+        var ws = wb.AddSheet("Sheet1", 5, 2);
+        ws.Cells["A1"].Value = first;
+        ws.Cells["B1"].Value = second;
+        ws.Cells["A2"].Value = 7;
+        ws.AddTable("Deals", RangeRef.Parse("A1:B3"), totalsRowShown: true).Columns[0].TotalsCalculation = TotalsCalculation.Sum;
+
+        var loaded = Roundtrip(wb).Sheets[0];
+
+        Assert.Equal((expectedFirst, expectedSecond), (loaded.Cells["A1"].Value, loaded.Cells["B1"].Value));
+        Assert.Equal([expectedFirst, expectedSecond], loaded.Tables[0].Columns.Select(column => column.Name));
+        Assert.Equal(($"=SUBTOTAL(109,Deals[{expectedFirst}])", 7d), (loaded.Cells["A3"].Formula, loaded.Cells["A3"].Value));
+        Assert.Equal((first, second), (ws.Cells["A1"].Value, ws.Cells["B1"].Value));
+    }
+
+    [Theory]
+    [InlineData(false, "A1:B2")]
+    [InlineData(true, "A1:B3")]
+    public void Save_AddsAnEmptyRow_ToATableWithoutDataRows(bool totals, string expected)
+    {
+        var wb = new Workbook();
+        var ws = wb.AddSheet("Sheet1", 5, 2);
+        ws.Cells["A1"].Value = "Amount";
+        ws.Cells["B1"].Value = "Qty";
+        var range = RangeRef.Parse(totals ? "A1:B2" : "A1:B1");
+        ws.AddTable("Deals", range, totalsRowShown: totals);
+        ws.Cells[range.End.Row + 1, 0].Value = "below";
+        ws.Rows.Hide(4);
+
+        var loaded = Roundtrip(wb).Sheets[0];
+
+        Assert.Equal(RangeRef.Parse(expected), loaded.Tables[0].Range);
+        Assert.Equal("below", loaded.Cells[range.End.Row + 2, 0].Value);
+        Assert.True(loaded.Rows.IsHidden(5));
+        Assert.Equal((range, 5), (ws.Tables[0].Range, ws.RowCount));
+    }
+
+    [Fact]
+    public void Save_WritesTheCurrentTextOfAHeaderFormula()
+    {
+        var wb = new Workbook();
+        var ws = wb.AddSheet("Sheet1", 5, 5);
+        ws.Cells["A1"].Formula = "=\"Q\"&D1";
+        ws.Cells["A2"].Value = 7;
+        ws.Cells["D1"].Value = 1;
+        ws.AddTable("Deals", RangeRef.Parse("A1:A3"), totalsRowShown: true).Columns[0].TotalsCalculation = TotalsCalculation.Sum;
+        ws.Cells["D1"].Value = 2;
+
+        var loaded = Roundtrip(wb).Sheets[0];
+
+        Assert.Equal(("Q2", "Q2"), (loaded.Cells["A1"].Value, loaded.Tables[0].Columns[0].Name));
+        Assert.Equal(("=SUBTOTAL(109,Deals[Q2])", 7d), (loaded.Cells["A3"].Formula, loaded.Cells["A3"].Value));
+        Assert.Equal(("=\"Q\"&D1", 7d), (ws.Cells["A1"].Formula, ws.Cells["A3"].Value));
+    }
+
+    private sealed class TwiceFunction : FormulaFunction
+    {
+        public override string Name => "TWICE";
+
+        public override FunctionParameter[] Parameters => [new("number", ParameterType.Single, isRequired: true)];
+
+        public override CellData Evaluate(FunctionArguments arguments) => CellData.FromNumber(42);
+    }
+
+    [Theory]
+    [InlineData("A1:A3", 2024d)]
+    [InlineData("A1:A2", "Amount")]
+    public void Save_KeepsTheResultsOfCustomFunctions(string range, object header)
+    {
+        var wb = new Workbook();
+        var ws = wb.AddSheet("Sheet1", 5, 5);
+        ws.FunctionRegistry.Add<TwiceFunction>();
+        ws.Cells["A1"].Value = header;
+        ws.Cells["D5"].Formula = "=TWICE(1)";
+        ws.AddTable("Deals", RangeRef.Parse(range), totalsRowShown: true);
+        using var ms = new MemoryStream();
+
+        wb.SaveToStream(ms);
+
+        using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+        using var reader = new StreamReader(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+        Assert.Contains("<f>TWICE(1)</f><v>42</v>", reader.ReadToEnd(), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Save_OfTablesWithOnlyAHeader_KeepsNeighboursInPlace()
+    {
+        var wb = new Workbook();
+        var ws = wb.AddSheet("Sheet1", 6, 6);
+        ws.Cells["A1"].Value = "First";
+        ws.Cells["C1"].Value = "Second";
+        ws.Cells["E1"].Value = "Third";
+        ws.Cells["E2"].Value = 1;
+        ws.AddTable("First", RangeRef.Parse("A1:A1"));
+        ws.AddTable("Second", RangeRef.Parse("C1:C1"));
+        ws.AddTable("Third", RangeRef.Parse("E1:E3"));
+
+        var loaded = Roundtrip(wb).Sheets[0];
+
+        Assert.Equal(["A1:A2", "C1:C2", "E1:E3"], loaded.Tables.Select(table => table.Range.ToString()));
+        Assert.Equal(1d, loaded.Cells["E2"].Value);
+    }
 }

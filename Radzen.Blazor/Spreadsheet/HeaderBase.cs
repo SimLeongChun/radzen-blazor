@@ -58,6 +58,10 @@ public abstract class HeaderBase : CellBase, IDisposable
     /// </summary>
     protected abstract bool CheckIsSelected(Selection selection);
 
+    private bool draggable;
+
+    private protected virtual bool CheckIsDraggable(Selection selection) => false;
+
     private readonly EventBinding<Selection> selectionBinding;
 
     /// <summary>
@@ -118,6 +122,13 @@ public abstract class HeaderBase : CellBase, IDisposable
             if (newSelected != selected)
             {
                 selected = newSelected;
+                dirty = true;
+            }
+
+            var newDraggable = CheckIsDraggable(selection);
+            if (newDraggable != draggable)
+            {
+                draggable = newDraggable;
                 dirty = true;
             }
         }

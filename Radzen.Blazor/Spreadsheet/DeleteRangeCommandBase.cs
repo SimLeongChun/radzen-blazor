@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 
 using Radzen.Documents.Spreadsheet;
@@ -44,25 +43,16 @@ public abstract class DeleteRangeCommandBase : RangeSnapshotCommandBase
     /// </summary>
     protected int Count => endIndex - startIndex + 1;
 
-    private readonly List<(Table Table, TableState State)> tableStates = [];
-    private readonly Dictionary<Cell, string> formulas = [];
-    private List<(IDictionary<string, string> Names, string Name, string RefersTo)> definedNames = [];
-    private readonly List<(DataValidationRule Rule, string? Formula1, string? Formula2)> validationFormulas = [];
-    private readonly List<(ChartSeries Series, string? Categories, string? Values, string? Name)> seriesReferences = [];
+    private Action? restoreRanges;
+    private ReferenceSnapshot? references;
 
     /// <inheritdoc/>
     protected override bool DoExecute()
     {
-        tableStates.Clear();
-
-        foreach (var table in sheet.Tables)
-        {
-            tableStates.Add((table, table.CaptureState()));
-        }
-
+        restoreRanges = sheet.CaptureRanges();
         CaptureAffectedCells();
         DeleteRange();
-        validationFormulas.RemoveAll(entry => entry.Rule.Formula1 == entry.Formula1 && entry.Rule.Formula2 == entry.Formula2);
+        references!.KeepAndCaptureChanges();
         return true;
     }
 
@@ -73,19 +63,9 @@ public abstract class DeleteRangeCommandBase : RangeSnapshotCommandBase
         {
             ReinsertRange();
             RestoreSnapshot();
-            RestoreReferences();
-
-            foreach (var (table, state) in tableStates)
-            {
-                sheet.RestoreTable(table);
-                table.RestoreState(state);
-            }
+            restoreRanges?.Invoke();
+            references?.Restore();
         });
-
-        if (tableStates.Count > 0)
-        {
-            sheet.OnChromeChanged();
-        }
     }
 
     /// <summary>
@@ -105,62 +85,13 @@ public abstract class DeleteRangeCommandBase : RangeSnapshotCommandBase
 
     private void CaptureAffectedCells()
     {
-        formulas.Clear();
-        validationFormulas.Clear();
-        seriesReferences.Clear();
-        definedNames = sheet.Workbook.CaptureDefinedNames();
+        bool IsDeleted(Cell cell) => cell.Worksheet == sheet && IsInsideRange(cell.Address);
 
-        foreach (var worksheet in sheet.Workbook.Sheets)
+        foreach (var cell in sheet.Cells.GetPopulatedCells().Where(IsDeleted).ToList())
         {
-            foreach (var cell in worksheet.Cells.GetPopulatedCells().ToList())
-            {
-                if (worksheet == sheet && IsInsideRange(cell.Address))
-                {
-                    Capture(cell.Address);
-                }
-                else if (!string.IsNullOrEmpty(cell.Formula))
-                {
-                    formulas[cell] = cell.Formula;
-                }
-            }
-
-            foreach (var series in worksheet.Charts.SelectMany(chart => chart.Series))
-            {
-                seriesReferences.Add((series, series.Categories, series.Values, series.Name));
-            }
+            Capture(cell.Address);
         }
 
-        foreach (var (_, rule) in sheet.Workbook.GetValidationRules(sheet))
-        {
-            validationFormulas.Add((rule, rule.Formula1, rule.Formula2));
-        }
-    }
-
-    private void RestoreReferences()
-    {
-        sheet.Workbook.RestoreDefinedNames(definedNames);
-
-        foreach (var (cell, formula) in formulas)
-        {
-            cell.Formula = formula;
-        }
-
-        foreach (var (rule, formula1, formula2) in validationFormulas)
-        {
-            rule.Formula1 = formula1;
-            rule.Formula2 = formula2;
-        }
-
-        foreach (var (series, categories, values, name) in seriesReferences)
-        {
-            series.Categories = categories;
-            series.Values = values;
-            series.Name = name;
-        }
-
-        foreach (var worksheet in sheet.Workbook.Sheets.Where(worksheet => worksheet.Charts.Count > 0))
-        {
-            worksheet.OnChartsChanged();
-        }
+        references = new ReferenceSnapshot(sheet, sheet.Workbook.Sheets.SelectMany(worksheet => worksheet.Cells.GetPopulatedCells()).Where(cell => !IsDeleted(cell)));
     }
 }
