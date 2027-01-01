@@ -1,0 +1,19 @@
+@inherits RadzenComponentWithChildren
+
+@if (Visible)
+{
+    <div @ref="@Element" role="marquee" tabindex="0" @attributes="Attributes" class="@GetCssClass()" style="@GetStyle()" id="@GetId()">
+        <div class="rz-marquee-viewport">
+            <div class="rz-marquee-content">
+                @if (ChildContent != null)
+                {
+                    @ChildContent
+                }
+                else
+                {
+                    <span dir="auto">@Text</span>
+                }
+            </div>
+        </div>
+    </div>
+}

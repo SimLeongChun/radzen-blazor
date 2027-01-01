@@ -2233,13 +2233,13 @@ namespace RadzenBlazorDemos
                             Name = "Zoom and Pan",
                             Path = "zoom-pan-chart",
                             Description = "Let readers scroll to zoom and drag to pan through a large dataset with an interactive Blazor chart.",
-                            Tags = new [] { "chart", "zoom", "pan", "scroll", "interactive", "mouse", "wheel" },
+                            Tags = new [] { "chart", "zoom", "pan", "scroll", "interactive", "mouse", "wheel", "selection", "drag" },
                             New = true,
                             Related = new [] { "range-navigator", "line-chart", "live-chart" },
                             Faq = new []
                             {
                                 new FaqItem { Question = "When should I enable zoom and pan?", Answer = "When a series has more points than fit comfortably at once - a year of daily readings, say - and you want readers to focus on a slice and move through it rather than see it all at once." },
-                                new FaqItem { Question = "How do readers control it?", Answer = "The mouse wheel zooms in and out, and a scrollbar or drag pans along the axis." }
+                                new FaqItem { Question = "How do readers control it?", Answer = "The mouse wheel zooms in and out and a scrollbar pans along the axis. Set AllowSelectionZoom to also let readers drag across the plot area to zoom to the selected range." }
                             }
                         },
                         new Example
@@ -5041,6 +5041,23 @@ namespace RadzenBlazorDemos
                     Description = "Blazor Badge component for displaying counts, labels, and status indicators with multiple styles and variants.",
                     Icon = "\uf7f1",
                     Tags = new[] { "badge", "link"}
+                },
+                new Example
+                {
+                    New = true,
+                    Toc = [ new () { Text = "Marquee", Anchor = "#marquee" }, new () { Text = "Directions and styling", Anchor = "#directions" }, new () { Text = "Custom content", Anchor = "#content" }, new () { Text = "Accessibility", Anchor = "#accessibility" } ],
+                    Name = "Marquee",
+                    Path = "marquee",
+                    Title = "Blazor Marquee Component | Free Radzen Blazor",
+                    Description = "The Blazor Marquee scrolls text or custom content horizontally across its container, left or right, and pauses on hover or focus.",
+                    Icon = "\ue8d2",
+                    Tags = new [] { "marquee", "scroll", "ticker", "text", "animation", "announcement" },
+                    Related = new [] { "badge", "alert", "carousel" },
+                    Faq = new []
+                    {
+                        new FaqItem { Question = "How do I change the speed of a Blazor Marquee?", Answer = "Set Duration to the time of one scrolling cycle in milliseconds - a smaller value scrolls faster. Set the --rz-marquee-duration CSS variable to change all marquees at once." },
+                        new FaqItem { Question = "Can a Blazor Marquee be paused?", Answer = "Yes. RadzenMarquee pauses while it is hovered or focused, and it displays its content without animation when the user prefers reduced motion." }
+                    }
                 },
                 new Example
                 {

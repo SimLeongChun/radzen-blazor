@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace Radzen.Documents.Spreadsheet;
 #nullable enable
@@ -361,6 +362,7 @@ internal class FormulaParser
     private int position;
     private readonly List<FormulaToken> tokens;
     private readonly List<string> errors = [];
+    private bool isTooDeep;
 
     private FormulaParser(string expression) : this(FormulaLexer.Scan(expression, false))
     {
@@ -391,7 +393,62 @@ internal class FormulaParser
         
         Expect(FormulaTokenType.None);
 
+        // Operator chains such as "=1+1+1+..." and repeated postfix "%" are built in loops, so
+        // the stack guard in ParseUnary does not see them, yet they produce a tree as deep as
+        // the chain is long. Everything that walks the tree (evaluation, dependencies, rewriting,
+        // Find) recurses once per level, so a tree that is too deep is replaced with a single
+        // placeholder node and reported as an error.
+        if (isTooDeep || IsDeeperThan(node, MaxDepth))
+        {
+            if (!isTooDeep)
+            {
+                errors.Add(TooDeepError);
+            }
+
+            node = new ErrorLiteralSyntaxNode(new FormulaToken(FormulaTokenType.ErrorLiteral, string.Empty));
+        }
+
         return new FormulaSyntaxTree(node, errors);
+    }
+
+    internal const int MaxDepth = 1024;
+
+    private const string TooDeepError = "Formula nesting is too deep.";
+
+    // Iterative on purpose: it runs on trees that are too deep to walk recursively.
+    private static bool IsDeeperThan(FormulaSyntaxNode root, int maxDepth)
+    {
+        var pending = new Stack<(FormulaSyntaxNode Node, int Depth)>();
+        pending.Push((root, 1));
+
+        while (pending.Count > 0)
+        {
+            var (node, depth) = pending.Pop();
+
+            if (depth > maxDepth)
+            {
+                return true;
+            }
+
+            switch (node)
+            {
+                case BinaryExpressionSyntaxNode binary:
+                    pending.Push((binary.Left, depth + 1));
+                    pending.Push((binary.Right, depth + 1));
+                    break;
+                case UnaryExpressionSyntaxNode unary:
+                    pending.Push((unary.Operand, depth + 1));
+                    break;
+                case FunctionSyntaxNode function:
+                    foreach (var argument in function.Arguments)
+                    {
+                        pending.Push((argument, depth + 1));
+                    }
+                    break;
+            }
+        }
+
+        return false;
     }
 
     private FormulaSyntaxNode ParseExpression()
@@ -476,6 +533,26 @@ internal class FormulaParser
 
     private FormulaSyntaxNode ParseUnary()
     {
+        // The parser is recursive descent: parentheses, unary signs and function arguments all
+        // recurse through ParseUnary, so deeply nested input such as "=((((...))))", "=----...1"
+        // or "=SUM(SUM(...))" grows the call stack one frame per nesting level. Guarding here
+        // bounds every recursion path against the remaining stack, so untrusted formulas (e.g. a
+        // crafted cell in an imported CSV or XLSX) report an error instead of overflowing the
+        // stack and terminating the process. Mirrors ExpressionParser's stack guard.
+        if (isTooDeep || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            if (!isTooDeep)
+            {
+                isTooDeep = true;
+                errors.Add(TooDeepError);
+            }
+
+            // Stop descending and consume the remaining tokens so enclosing frames unwind
+            // without re-entering the recursion; the top-level Expect(None) then succeeds.
+            position = tokens.Count;
+            return new ErrorLiteralSyntaxNode(Peek());
+        }
+
         var token = Peek();
 
         if (token.Type == FormulaTokenType.Minus)
@@ -693,7 +770,14 @@ internal class FormulaParser
             return token;
         }
 
-        errors.Add($"Unexpected token: {token.Type}. Expected: {type}");
+        // Once nesting was capped the remaining tokens are left unconsumed, so every enclosing
+        // frame that expects a closing token would add a spurious error as it unwinds. Keep the
+        // single "too deep" error instead of flooding the list.
+        if (!isTooDeep)
+        {
+            errors.Add($"Unexpected token: {token.Type}. Expected: {type}");
+        }
+
         return new FormulaToken(type, string.Empty) { Start = token.Start, End = token.End };
     }
 
